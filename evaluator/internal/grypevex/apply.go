@@ -19,6 +19,7 @@ type grypeFinding struct {
 }
 
 type assessment struct {
+	Authority Authority     `json:"authority"`
 	Source    string        `json:"source"`
 	Statement vex.Statement `json:"statement"`
 	Timestamp time.Time     `json:"effective_timestamp"`
@@ -78,10 +79,26 @@ func ApplyGrype(image, input, output, list, evidence string) error {
 	if strings.TrimSpace(string(paths)) == "" {
 		return fmt.Errorf("no prepared VEX documents")
 	}
+	data, err = os.ReadFile(list + ".metadata.json")
+	if err != nil {
+		return err
+	}
+	var metadata DocumentMetadata
+	if err := json.Unmarshal(data, &metadata); err != nil {
+		return err
+	}
 	selected := make([]*assessment, len(findings))
-	unresolved := make([]bool, len(findings))
+	unresolved := map[int]int{}
 	unsupported := 0
 	for _, path := range strings.Split(strings.TrimSpace(string(paths)), "\n") {
+		authority, exists := metadata.Authorities[path]
+		if !exists || authority.Rank < 0 {
+			return fmt.Errorf("VEX document authority missing or invalid for %s", path)
+		}
+		if !metadata.AliasMappingComplete {
+			// An unresolved advisory could contain a conflicting CVE assessment.
+			continue
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
@@ -102,10 +119,15 @@ func ApplyGrype(image, input, output, list, evidence string) error {
 				}
 			}
 			for i := range candidates {
+				if selected[i] != nil && selected[i].Authority.Rank < authority.Rank {
+					continue
+				}
 				matches, skipped := grypeStatementMatches(statement, imagePURL, findings[i].Artifact.PURL)
 				if skipped {
 					unsupported++
-					unresolved[i] = true
+					if rank, exists := unresolved[i]; !exists || authority.Rank < rank {
+						unresolved[i] = authority.Rank
+					}
 				}
 				if !matches {
 					continue
@@ -121,9 +143,9 @@ func ApplyGrype(image, input, output, list, evidence string) error {
 					timestamp = *statement.Timestamp
 				}
 				previous := selected[i]
-				if previous == nil || timestamp.After(previous.Timestamp) ||
+				if previous == nil || authority.Rank < previous.Authority.Rank || timestamp.After(previous.Timestamp) ||
 					(timestamp.Equal(previous.Timestamp) && !suppressing(statement.Status)) {
-					selected[i] = &assessment{path, statement, timestamp}
+					selected[i] = &assessment{authority, path, statement, timestamp}
 				}
 			}
 		}
@@ -131,7 +153,8 @@ func ApplyGrype(image, input, output, list, evidence string) error {
 	kept := []json.RawMessage{}
 	removed := []suppression{}
 	for i, raw := range rawFindings {
-		if unresolved[i] || selected[i] == nil || !suppressing(selected[i].Statement.Status) {
+		rank, unknown := unresolved[i]
+		if selected[i] == nil || (unknown && rank <= selected[i].Authority.Rank) || !suppressing(selected[i].Statement.Status) {
 			kept = append(kept, raw)
 		} else {
 			removed = append(removed, suppression{*selected[i], raw})
@@ -139,9 +162,10 @@ func ApplyGrype(image, input, output, list, evidence string) error {
 	}
 	report["matches"], _ = json.Marshal(kept)
 	if err := writeJSON(evidence, struct {
-		Suppressions []suppression `json:"suppressions"`
-		Unsupported  int           `json:"unsupported_scope_matches"`
-	}{removed, unsupported}); err != nil {
+		Suppressions         []suppression `json:"suppressions"`
+		Unsupported          int           `json:"unsupported_scope_matches"`
+		AliasMappingComplete bool          `json:"alias_mapping_complete"`
+	}{removed, unsupported, metadata.AliasMappingComplete}); err != nil {
 		return err
 	}
 	if err := writeJSON(output, report); err != nil {

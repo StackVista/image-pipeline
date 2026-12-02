@@ -191,5 +191,6 @@ jobs:
             reports/grype-without-vex.json
             reports/image-pipeline.sarif
             reports/grype-vex-documents.txt
+            reports/grype-vex-documents.txt.metadata.json
             reports/grype-vex/
             reports/suse-advisories/

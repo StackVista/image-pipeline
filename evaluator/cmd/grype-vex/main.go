@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -38,13 +39,19 @@ func main() {
 		fmt.Fprintln(os.Stderr, "image, cache-dir, config, output-dir, documents-list and a valid mode are required")
 		os.Exit(2)
 	}
-	var err error
 	prepared, problems := grypevex.Prepare(*cache, *config, *output)
+	metadata := grypevex.DocumentMetadata{Authorities: map[string]grypevex.Authority{}, AliasMappingComplete: len(problems) == 0}
 	if len(problems) == 0 {
-		prepared.Documents, err = grypevex.Enrich(prepared.Documents, *image, filepath.Join(filepath.Dir(*output), "suse-advisories"))
+		enriched, err := grypevex.Enrich(prepared.Documents, *image, filepath.Join(filepath.Dir(*output), "suse-advisories"))
 		if err != nil {
 			problems = append(problems, err)
 		}
+		prepared.Documents = enriched.Documents
+		prepared.Warnings = append(prepared.Warnings, enriched.Warnings...)
+		metadata.AliasMappingComplete = err == nil && len(enriched.Warnings) == 0
+	}
+	for i, path := range prepared.Documents {
+		metadata.Authorities[path] = prepared.Authorities[i]
 	}
 	if err := os.MkdirAll(filepath.Dir(*list), 0o755); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -55,6 +62,14 @@ func main() {
 		content += "\n"
 	}
 	if err := os.WriteFile(*list, []byte(content), 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	data, err := json.MarshalIndent(metadata, "", "  ")
+	if err == nil {
+		err = os.WriteFile(*list+".metadata.json", data, 0o644)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

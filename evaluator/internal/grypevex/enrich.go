@@ -17,7 +17,7 @@ import (
 
 const suseAdvisoryBase = "https://ftp.suse.com/pub/projects/security/csaf/"
 
-var suseAdvisoryID = regexp.MustCompile(`^SUSE-(?:SU|OU|RU|FU|CU)-[0-9]{4}:[0-9]+-[0-9]+$`)
+var suseAdvisoryID = regexp.MustCompile(`^SUSE-SU-[0-9]{4}:[0-9]+-[0-9]+$`)
 var cveID = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]{4,}$`)
 
 type advisoryMapping struct {
@@ -26,12 +26,18 @@ type advisoryMapping struct {
 	URL      string   `json:"url"`
 	SHA256   string   `json:"sha256"`
 	File     string   `json:"file"`
+	Error    string   `json:"error,omitempty"`
+}
+
+type Enrichment struct {
+	Documents []string
+	Warnings  []error
 }
 
 type advisoryLookup func(string) ([]byte, error)
 
 // Enrich prepares scanner inputs without reading either scanner's findings.
-func Enrich(documents []string, image, outputDir string) ([]string, error) {
+func Enrich(documents []string, image, outputDir string) (Enrichment, error) {
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 		CheckRedirect: func(request *http.Request, via []*http.Request) error {
@@ -81,51 +87,51 @@ func verifyAdvisoryChecksum(data, checksum []byte) error {
 	return nil
 }
 
-func enrich(documents []string, image, outputDir string, lookup advisoryLookup) ([]string, error) {
+func enrich(documents []string, image, outputDir string, lookup advisoryLookup) (Enrichment, error) {
+	var result Enrichment
 	if image == "" {
-		return nil, fmt.Errorf("image is required for Grype VEX preparation")
+		return result, fmt.Errorf("image is required for Grype VEX preparation")
 	}
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
-		return nil, err
+		return result, err
 	}
 	mappings := map[string]advisoryMapping{}
-	var prepared []string
 	for _, path := range documents {
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil, err
+			return result, err
 		}
 		var document map[string]json.RawMessage
 		if err := json.Unmarshal(data, &document); err != nil {
-			return nil, err
+			return result, err
 		}
 		var statements []map[string]json.RawMessage
 		if err := json.Unmarshal(document["statements"], &statements); err != nil {
-			return nil, err
+			return result, err
 		}
 		changed := false
 		for _, statement := range statements {
 			var products []map[string]json.RawMessage
 			if err := json.Unmarshal(statement["products"], &products); err != nil {
-				return nil, err
+				return result, err
 			}
 			if !productsMayApply(products, image) {
 				continue
 			}
 			var vulnerability map[string]json.RawMessage
 			if err := json.Unmarshal(statement["vulnerability"], &vulnerability); err != nil {
-				return nil, err
+				return result, err
 			}
 			var name string
 			var aliases []string
 			if raw := vulnerability["name"]; raw != nil {
 				if err := json.Unmarshal(raw, &name); err != nil {
-					return nil, err
+					return result, err
 				}
 			}
 			if raw := vulnerability["aliases"]; raw != nil {
 				if err := json.Unmarshal(raw, &aliases); err != nil {
-					return nil, err
+					return result, err
 				}
 			}
 			for _, id := range append([]string{name}, aliases...) {
@@ -134,19 +140,24 @@ func enrich(documents []string, image, outputDir string, lookup advisoryLookup) 
 				}
 				mapping, exists := mappings[id]
 				if !exists {
+					if len(result.Warnings) > 0 {
+						mappings[id] = advisoryMapping{Advisory: id, URL: advisoryURL(id), Error: "not resolved after an earlier advisory failure"}
+						continue
+					}
 					raw, err := lookup(id)
+					mapping = advisoryMapping{Advisory: id, URL: advisoryURL(id)}
+					if err == nil {
+						mapping.File = filepath.Join(outputDir, strings.ReplaceAll(id, ":", "-")+".json")
+						if err := os.WriteFile(mapping.File, raw, 0o644); err != nil {
+							return result, err
+						}
+						mapping.SHA256 = fmt.Sprintf("%x", sha256.Sum256(raw))
+						mapping.CVEs, err = parseSUSEAdvisory(raw, id)
+					}
 					if err != nil {
-						return nil, fmt.Errorf("resolve %s independently of scanners: %w", id, err)
+						mapping.Error = err.Error()
+						result.Warnings = append(result.Warnings, fmt.Errorf("SUSE advisory %s unavailable; Grype VEX disabled for this scan: %w", id, err))
 					}
-					cves, err := parseSUSEAdvisory(raw, id)
-					if err != nil {
-						return nil, err
-					}
-					filename := filepath.Join(outputDir, strings.ReplaceAll(id, ":", "-")+".json")
-					if err := os.WriteFile(filename, raw, 0o644); err != nil {
-						return nil, err
-					}
-					mapping = advisoryMapping{id, cves, advisoryURL(id), fmt.Sprintf("%x", sha256.Sum256(raw)), filename}
 					mappings[id] = mapping
 				}
 				for _, cve := range mapping.CVEs {
@@ -166,23 +177,23 @@ func enrich(documents []string, image, outputDir string, lookup advisoryLookup) 
 			document["statements"], _ = json.Marshal(statements)
 			data, err = json.MarshalIndent(document, "", "  ")
 			if err != nil {
-				return nil, err
+				return result, err
 			}
 			path = filepath.Join(outputDir, fmt.Sprintf("%x.openvex.json", sha256.Sum256(data)))
 			if err := os.WriteFile(path, data, 0o644); err != nil {
-				return nil, err
+				return result, err
 			}
 		}
-		prepared = append(prepared, path)
+		result.Documents = append(result.Documents, path)
 	}
 	manifest, err := json.MarshalIndent(mappings, "", "  ")
 	if err != nil {
-		return nil, err
+		return result, err
 	}
 	if err := os.WriteFile(filepath.Join(outputDir, "suse-advisories.json"), manifest, 0o644); err != nil {
-		return nil, err
+		return result, err
 	}
-	return prepared, nil
+	return result, nil
 }
 
 func advisoryURL(id string) string {

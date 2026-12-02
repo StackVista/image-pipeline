@@ -57,6 +57,16 @@ sources:
         regex: "^v(0\\.[0-9]+\\.[0-9]+)$"
         pattern: "*"
 
+  trivyGoToolchain:
+    name: Latest stable Go toolchain for Trivy
+    kind: gittag
+    spec:
+      url: "https://github.com/golang/go.git"
+      versionfilter:
+        kind: regex/semver
+        regex: "^go(1\\.[0-9]+\\.[0-9]+)$"
+        pattern: "*"
+
   grypeVersion:
     name: Latest Grype 0 release tag
     kind: gittag
@@ -86,7 +96,7 @@ targets:
     scmid: default
     disablesourceinput: true
     spec:
-      command: 'python3 scripts/update-scanner-pins.py {{ source "trivyVersion" }} {{ source "grypeVersion" }}'
+      command: 'python3 scripts/update-scanner-pins.py {{ source "trivyVersion" }} {{ source "grypeVersion" }} --go-toolchain {{ source "trivyGoToolchain" }}'
       environments:
         - name: PATH
       changedif:

@@ -57,8 +57,8 @@ Grype cache misses download its verified upstream archive.
 
 Updatecli uses `scripts/update-scanner-pins.py` to update scanner versions and
 checksums together. Trivy updates test the patched source and rebuild both
-architectures; patch or
-toolchain changes also require new pins. `--check-trivy-build` verifies that the
+architectures. Patch or toolchain changes also require new pins; Updatecli
+tracks stable Go toolchain releases. `--check-trivy-build` verifies that the
 current build reproduces, and CI runs this check. Failed builds or downloads
 leave the pin files unchanged.
 
@@ -105,7 +105,10 @@ Grype preparation fetches the relevant SUSE CSAF security advisories from
 the structured CVE identifiers as aliases to the existing OpenVEX statements.
 The statement keeps its status, timestamp, image scope and package constraints.
 `reports/suse-advisories/` retains the original advisories, their URLs and hashes,
-and the enriched VEX inputs. Missing or invalid mappings fail preparation.
+and the enriched VEX inputs. A missing or invalid SUSE alias mapping warns and
+disables Grype VEX suppression for that scan. The original findings remain
+visible, avoiding an unknown advisory conflict while keeping scan results
+available. Other VEX preparation errors still fail the action.
 
 Grype runs without native VEX because its pinned matcher can select an older
 assessment over a newer one. An independent pass reads only Grype's JSON and
@@ -115,8 +118,11 @@ spellings as equivalent. Docker Hub repository spellings normalize to
 `index.docker.io`. Explicit package-wide and image-wide assessments retain
 their published scope.
 
-The latest matching assessment across the prepared documents wins. At equal
-timestamps, a non-suppressing assessment wins. Package products with required
+Repository order follows `vex/repository.yaml`, matching Trivy. The first hub
+with a matching statement decides, including `affected`. Within that hub, the
+latest matching assessment wins. At equal timestamps, a non-suppressing
+assessment wins. The document metadata records each source's hub and rank.
+Package products with required
 subcomponents need relationships absent from Grype's report, so matching
 findings stay visible and the evidence counts these unsupported scopes.
 

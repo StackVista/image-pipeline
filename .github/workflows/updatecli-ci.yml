@@ -34,7 +34,7 @@ jobs:
   updatecli-diff:
     name: Validate updatecli configs
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     env:
       # The .updatecli/values.d/values.yaml scm block sets `tokenEnv: GITHUB_TOKEN`;
       # updatecli evaluates that template at load time even for `diff`.

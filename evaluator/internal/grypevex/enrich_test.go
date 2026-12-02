@@ -39,10 +39,10 @@ func TestEnrichSUSEAdvisoryWithoutScannerReports(t *testing.T) {
 		}
 		return source, nil
 	})
-	if err != nil || lookups != 1 || len(documents) != 1 || documents[0] == input {
+	if err != nil || lookups != 1 || len(documents.Documents) != 1 || documents.Documents[0] == input {
 		t.Fatalf("independent preparation failed: %v, lookups %d, documents %v", err, lookups, documents)
 	}
-	data, err := os.ReadFile(documents[0])
+	data, err := os.ReadFile(documents.Documents[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestCSAFRequiresMatchingStructuredIdentifiers(t *testing.T) {
 	}
 }
 
-func TestEnrichDoesNotFetchUnrelatedImagesAndFailsOnMissingMapping(t *testing.T) {
+func TestEnrichKeepsInputsUsableWhenMappingIsUnavailable(t *testing.T) {
 	csaf, err := os.ReadFile("testdata/suse-advisory.csaf.json")
 	if err != nil {
 		t.Fatal(err)
@@ -122,11 +122,12 @@ func TestEnrichDoesNotFetchUnrelatedImagesAndFailsOnMissingMapping(t *testing.T)
 	}
 	lookup := func(string) ([]byte, error) { return nil, fmt.Errorf("unavailable") }
 	documents, err := enrich([]string{input}, "quay.io/unrelated/hadoop:1", root, lookup)
-	if err != nil || len(documents) != 1 || documents[0] != input {
+	if err != nil || len(documents.Documents) != 1 || documents.Documents[0] != input {
 		t.Fatalf("unrelated advisory fetched: %v", err)
 	}
-	if _, err := enrich([]string{input}, "quay.io/stackstate/hadoop:1", root, lookup); err == nil {
-		t.Fatal("missing mapping silently accepted")
+	result, err := enrich([]string{input}, "quay.io/stackstate/hadoop:1", root, lookup)
+	if err != nil || len(result.Warnings) != 1 || len(result.Documents) != 1 {
+		t.Fatalf("missing mapping did not leave scan inputs usable with a warning: %v, %v", err, result)
 	}
 }
 

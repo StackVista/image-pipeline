@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
+	"github.com/StackVista/image-pipeline/evaluator/internal/grypevex"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -85,6 +87,18 @@ func TestCLISkipsPermissiveDocumentInBothModes(t *testing.T) {
 			if err != nil || string(documents) != good+"\n" {
 				t.Fatalf("rejected or stale document leaked into list: %s %v", documents, err)
 			}
+			data, err := os.ReadFile(list + ".metadata.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var metadata grypevex.DocumentMetadata
+			if err := json.Unmarshal(data, &metadata); err != nil {
+				t.Fatal(err)
+			}
+			if !metadata.AliasMappingComplete || metadata.Authorities[good].Repository != "rancher" || metadata.Authorities[good].Rank != 0 {
+				t.Fatalf("repository authority missing: %s", data)
+			}
+
 		})
 	}
 }

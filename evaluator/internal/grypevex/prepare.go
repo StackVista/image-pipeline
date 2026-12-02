@@ -27,10 +27,21 @@ type index struct {
 }
 
 type Prepared struct {
-	Documents []string
-	OpenVEX   int
-	CSAF      int
-	Warnings  []error
+	Documents   []string
+	Authorities []Authority
+	OpenVEX     int
+	CSAF        int
+	Warnings    []error
+}
+
+type Authority struct {
+	Repository string `json:"repository"`
+	Rank       int    `json:"rank"`
+}
+
+type DocumentMetadata struct {
+	Authorities          map[string]Authority `json:"authorities"`
+	AliasMappingComplete bool                 `json:"alias_mapping_complete"`
 }
 
 func Prepare(cacheDir, configPath, outputDir string) (Prepared, []error) {
@@ -48,7 +59,7 @@ func Prepare(cacheDir, configPath, outputDir string) (Prepared, []error) {
 		return result, []error{err}
 	}
 	seen := make(map[string]bool)
-	for _, repository := range config.Repositories {
+	for rank, repository := range config.Repositories {
 		if !repository.Enabled {
 			continue
 		}
@@ -137,6 +148,7 @@ func Prepare(cacheDir, configPath, outputDir string) (Prepared, []error) {
 				continue
 			}
 			result.Documents = append(result.Documents, path)
+			result.Authorities = append(result.Authorities, Authority{repository.Name, rank})
 		}
 		if len(result.Documents) == documentCount {
 			problems = append(problems, fmt.Errorf("repository %s has no usable indexed VEX documents", repository.Name))

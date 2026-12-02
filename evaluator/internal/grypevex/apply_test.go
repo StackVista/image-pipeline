@@ -118,6 +118,9 @@ func TestLatestGrypeAssessmentAcrossDocuments(t *testing.T) {
 		if err := os.WriteFile(list, []byte(paths), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		if err := writeJSON(list+".metadata.json", DocumentMetadata{Authorities: map[string]Authority{newer: {Repository: "test", Rank: 0}, filepath.Join(root, "vex.json"): {Repository: "test", Rank: 0}}, AliasMappingComplete: true}); err != nil {
+			t.Fatal(err)
+		}
 		output := filepath.Join(root, "filtered.json")
 		if err := ApplyGrype(hadoopImage, filepath.Join(root, "original.json"), output, list, filepath.Join(root, "applied.json")); err != nil {
 			t.Fatal(err)
@@ -149,6 +152,90 @@ func TestGrypeGlobalProductsAndUnsupportedRelationships(t *testing.T) {
 				t.Fatalf("kept %d, expected %d", kept, test.kept)
 			}
 		})
+	}
+}
+
+func TestGrypeRepositoryPrecedence(t *testing.T) {
+	for _, highStatus := range []string{"not_affected", "affected", "unrelated"} {
+		for _, reverse := range []bool{false, true} {
+			root, document, report := grypeInputs(t, hadoopImage)
+			low, err := json.Marshal(document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var lower map[string]any
+			_ = json.Unmarshal(low, &lower)
+			highStatement := document["statements"].([]any)[0].(map[string]any)
+			lowStatement := lower["statements"].([]any)[0].(map[string]any)
+			lowStatement["timestamp"] = "2099-01-01T00:00:00Z"
+			if highStatus == "not_affected" {
+				lowStatement["status"] = "affected"
+				lowStatement["action_statement"] = "Update package"
+				delete(lowStatement, "justification")
+				delete(lowStatement, "impact_statement")
+			} else if highStatus == "unrelated" {
+				highStatement["vulnerability"] = map[string]any{"name": "CVE-2099-99999"}
+			} else {
+				highStatement["action_statement"] = "Update package"
+				highStatement["status"] = highStatus
+				delete(highStatement, "justification")
+				delete(highStatement, "impact_statement")
+			}
+			_ = applyFixture(t, root, hadoopImage, document, report)
+			highPath, lowPath := filepath.Join(root, "vex.json"), filepath.Join(root, "rancher.json")
+			if err := writeJSON(lowPath, lower); err != nil {
+				t.Fatal(err)
+			}
+			paths := highPath + "\n" + lowPath
+			if reverse {
+				paths = lowPath + "\n" + highPath
+			}
+			list := filepath.Join(root, "documents.txt")
+			_ = os.WriteFile(list, []byte(paths), 0o644)
+			metadata := DocumentMetadata{Authorities: map[string]Authority{highPath: {Repository: "stackvista", Rank: 0}, lowPath: {Repository: "rancher", Rank: 1}}, AliasMappingComplete: true}
+			if err := writeJSON(list+".metadata.json", metadata); err != nil {
+				t.Fatal(err)
+			}
+			output := filepath.Join(root, "filtered.json")
+			if err := ApplyGrype(hadoopImage, filepath.Join(root, "original.json"), output, list, filepath.Join(root, "applied.json")); err != nil {
+				t.Fatal(err)
+			}
+			data, _ := os.ReadFile(output)
+			var filtered struct{ Matches []json.RawMessage }
+			_ = json.Unmarshal(data, &filtered)
+			want := 0
+			if highStatus == "affected" {
+				want = 1
+			}
+			if len(filtered.Matches) != want {
+				t.Fatalf("hub precedence lost for %s, reverse=%v", highStatus, reverse)
+			}
+		}
+	}
+}
+
+func TestIncompleteAliasesKeepGrypeFindings(t *testing.T) {
+	root, document, report := grypeInputs(t, hadoopImage)
+	_ = applyFixture(t, root, hadoopImage, document, report)
+	path, list := filepath.Join(root, "vex.json"), filepath.Join(root, "documents.txt")
+	if err := writeJSON(list+".metadata.json", DocumentMetadata{Authorities: map[string]Authority{path: {Repository: "test", Rank: 0}}, AliasMappingComplete: false}); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(root, "filtered.json")
+	if err := ApplyGrype(hadoopImage, filepath.Join(root, "original.json"), output, list, filepath.Join(root, "applied.json")); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(output)
+	var filtered struct{ Matches []json.RawMessage }
+	_ = json.Unmarshal(data, &filtered)
+	if len(filtered.Matches) != 1 {
+		t.Fatal("incomplete aliases permitted a suppression")
+	}
+	if err := os.Remove(list + ".metadata.json"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyGrype(hadoopImage, filepath.Join(root, "original.json"), output, list, filepath.Join(root, "applied.json")); err == nil {
+		t.Fatal("missing authority metadata accepted")
 	}
 }
 
@@ -236,6 +323,9 @@ func applyFixture(t *testing.T, root, image string, document, report map[string]
 		t.Fatal(err)
 	}
 	_ = os.WriteFile(list, []byte(path+"\n"), 0o644)
+	if err := writeJSON(list+".metadata.json", DocumentMetadata{Authorities: map[string]Authority{path: {Repository: "test", Rank: 0}}, AliasMappingComplete: true}); err != nil {
+		t.Fatal(err)
+	}
 	evidence := filepath.Join(root, "applied.json")
 	if err := ApplyGrype(image, input, output, list, evidence); err != nil {
 		t.Fatal(err)
