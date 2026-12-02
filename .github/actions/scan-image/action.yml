@@ -21,10 +21,6 @@ inputs:
     description: "Also run Grype for vulnerabilities with available fixes"
     required: false
     default: "true"
-  trivy-artifact-name:
-    description: "Prepared Trivy artifact from this workflow; missing or invalid binaries fail without compiling"
-    required: false
-    default: ""
   skip-files:
     description: |
       Optional newline-separated list of absolute paths inside the image to
@@ -106,7 +102,6 @@ runs:
       uses: $/.github/actions/setup-trivy
       with:
         version: ${{ steps.paths.outputs.trivy_version }}
-        artifact-name: ${{ inputs.trivy-artifact-name }}
 
     - name: Record scanner build pins
       shell: bash

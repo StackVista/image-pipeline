@@ -41,7 +41,7 @@ class Fixture:
         patch_digest = hashlib.sha256(PATCH).hexdigest()
         self.build = root / "trivy-build.txt"
         self.build_text = (f"trivy-module-sum {OLD_SUM}\ngo-toolchain go1.27.4\n"
-                           f"trivy-patch-sha256 {patch_digest}\n")
+                           f"trivy-patch-sha256 {patch_digest}\ntrivy-release v1.0.2\n")
         self.build.write_text(self.build_text)
         self.checksums = root / "scanner-checksums.txt"
         self.checksum_text = "".join(
@@ -89,6 +89,7 @@ class ScannerPinUpdates(unittest.TestCase):
         with patch.object(updater, "ACTION_DIR", root), \
                 patch.object(updater, "download", side_effect=download) as fetch, \
                 patch.object(updater, "trivy_module_sum", return_value=NEW_SUM) as module_sum, \
+                patch.object(updater, "next_trivy_release", return_value="v1.0.3"), \
                 patch.object(updater, "build_trivy", side_effect=build) as builder:
             updater.update_scanners(trivy, grype, toolchain)
         return fetch, module_sum, builder
@@ -128,6 +129,7 @@ class ScannerPinUpdates(unittest.TestCase):
                     self.assertEqual(module_sum.called, trivy_version != "0.76.0")
                     self.assertEqual(build_pins["trivy-module-sum"], expected_sum)
                     self.assertEqual(build_pins["go-toolchain"], toolchain or "go1.27.4")
+                    self.assertEqual(build_pins["trivy-release"], "v1.0.3")
                     self.assertEqual(build_pins["trivy-patch-sha256"],
                                      hashlib.sha256(fixture.patch.read_bytes()).hexdigest())
                     for arch in updater.ARCHES:
@@ -167,10 +169,34 @@ class ScannerPinUpdates(unittest.TestCase):
                 with patch.object(updater, "ACTION_DIR", fixture.root), \
                         patch.object(updater, "build_trivy", side_effect=fake_build):
                     if case == "matching":
-                        updater.check_trivy_build()
+                        output_dir = fixture.root / "release"
+                        updater.check_trivy_build(output_dir)
+                        self.assertEqual(sorted(p.name for p in output_dir.iterdir()),
+                                         [f"trivy_0.76.0_linux_{arch}" for arch in updater.ARCHES])
+                        for path in output_dir.iterdir():
+                            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(),
+                                             fixture.pins()[path.name])
                     else:
                         with self.assertRaises(ValueError):
-                            updater.check_trivy_build()
+                            updater.check_trivy_build(fixture.root / "release")
+                        self.assertFalse((fixture.root / "release").exists())
+
+    def test_release_selection(self):
+        with patch.object(updater, "download", return_value=b'{"tag_name":"v1.2.3"}'):
+            self.assertEqual(updater.next_trivy_release(), "v1.2.4")
+        with patch.object(updater, "download", return_value=b'{"tag_name":"v1.2.4-rc1"}'):
+            with self.assertRaises(ValueError):
+                updater.next_trivy_release()
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(Path(directory))
+            with patch.object(updater, "ACTION_DIR", fixture.root), \
+                    patch.object(updater, "build_trivy", side_effect=fake_build), \
+                    patch.object(updater, "next_trivy_release") as next_release:
+                updater.update_scanners("0.76.0", "0.118.0", trivy_release="v1.1.0")
+                self.assertEqual(updater.read_pins(fixture.build)["trivy-release"], "v1.1.0")
+                next_release.assert_not_called()
+                with self.assertRaises(ValueError):
+                    updater.update_scanners("0.76.0", "0.118.0", trivy_release="main")
 
 
 if __name__ == "__main__":

@@ -61,3 +61,8 @@ release:
   draft: false
   prerelease: auto
   mode: append
+  extra_files:
+    - glob: trivy-release/trivy_*
+    - glob: .github/actions/scan-image/trivy-build.txt
+    - glob: .github/actions/scan-image/trivy-vex.patch
+    - glob: .github/actions/scan-image/scanner-checksums.txt

@@ -49,32 +49,33 @@ no time-based rotation. Every use verifies the binary or archive against
 `scanner-checksums.txt` from the pinned action before exposing it on `PATH`.
 Cached checksum files are not trusted. Grype also checks the installed version.
 
-Matrix workflows prepare Trivy once per runner architecture with
-[`setup-trivy`](../setup-trivy/action.yml), upload its `binary-path` output as
-a workflow artifact, then pass the name as `trivy-artifact-name` to every
-scan job. Those jobs download the binary and verify it against the action's
-pinned checksum. Missing or corrupt artifacts fail without building from
-source. CVE Reporter's resolver job prepares the binary before its scan matrix;
-the action smoke tests use one preparation job per architecture.
-
-When no artifact is supplied, setup restores the verified binary cache.
-On a Trivy cache miss, `build-trivy.sh` builds the patched source using the
-module sum, Go toolchain and patch hash in `trivy-build.txt`. It uses fresh
-private module/build caches and the Go checksum database, then verifies the
-resulting binary hash before execution. A cold preparation build takes several minutes.
+On a cache miss, [`setup-trivy`](../setup-trivy/action.yml) downloads the patched
+Linux binary from the image-pipeline release pinned in `trivy-build.txt`.
+Missing assets, download failures and checksum mismatches fail without a source
+build fallback. Consumers need no preparation job or workflow artifact.
 Grype cache misses download its verified upstream archive.
 
 Updatecli uses `scripts/update-scanner-pins.py` to update scanner versions and
 checksums together. Trivy updates test the patched source and rebuild both
 architectures. Patch or toolchain changes also require new pins; Updatecli
 tracks stable Go toolchain releases. `--check-trivy-build` verifies that the
-current build reproduces, and CI runs this check. Failed builds or downloads
-leave the pin files unchanged.
+current build reproduces. `--output-dir` retains the verified binaries for the
+release workflow and producer CI. New scanner pins target the next image-pipeline
+patch release by default; `--trivy-release` selects another stable release tag.
+Publish that release before consumers adopt the updated action.
+Failed builds or downloads leave the pin files unchanged.
+
+Only image-pipeline builds Trivy from source. `build-trivy.sh` uses the pinned
+module sum, toolchain and patch hash with fresh private caches and the Go checksum
+database. The release workflow rebuilds both architectures, checks their pinned
+hashes, and attaches the binaries and build inputs to the GitHub Release.
+Producer smoke tests use the same checked binaries before publication through
+`TRIVY_BINARY`, which must match the action's checksum even when a cache exists.
 
 GitHub scopes caches to each consumer repository. Only default-branch runs
 outside pull-request events save binary caches. PRs restore accessible caches
 without creating or updating them. If the default branch has not populated a
-version's cache, PRs build Trivy or download Grype on cache misses.
+version's cache, PRs download the release binaries on cache misses.
 Only scanner binaries are cached through GitHub Actions. Vulnerability and
 Java databases retain the scanners' normal download, update, and validation
 behavior. Grype application update checks remain disabled because its version
@@ -102,7 +103,7 @@ assessments without remediation. Supported mappings retain PURL scopes,
 all vulnerability identifiers, group-scoped justifications and impacts, and affected
 remediation text with its latest date.
 
-The pinned Trivy source build carries Rancher's CSAF identifier matching fix.
+The pinned Trivy binary carries Rancher's CSAF identifier matching fix.
 Trivy matches both `cve` and `ids[].text` inside the original CSAF documents,
 case-insensitively. It also preserves image reachability for OS packages in
 dependency cycles and continues to Rancher when the higher-priority OpenVEX

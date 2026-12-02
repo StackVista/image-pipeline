@@ -3,9 +3,11 @@
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import urllib.request
@@ -54,17 +56,31 @@ def build_trivy(version, build_pins, arch, output, test=False):
                  "TRIVY_BUILD_OUTPUT": str(output), "TRIVY_BUILD_TEST": str(test).lower()})
 
 
-def trivy_binary_pins(version, build_pins):
+def trivy_binary_pins(version, build_pins, output_dir=None):
     pins = {}
     with tempfile.TemporaryDirectory() as directory:
         for arch in ARCHES:
-            output = Path(directory) / f"trivy-{arch}"
+            name = f"trivy_{version}_linux_{arch}"
+            output = Path(directory) / name
             build_trivy(version, build_pins, arch, output, test=arch == ARCHES[0])
-            pins[f"trivy_{version}_linux_{arch}"] = hashlib.sha256(output.read_bytes()).hexdigest()
+            pins[name] = hashlib.sha256(output.read_bytes()).hexdigest()
+            if output_dir is not None:
+                Path(output_dir).mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(output, Path(output_dir) / name)
     return pins
 
 
-def update_scanners(trivy_version, grype_version, go_toolchain=None):
+def next_trivy_release():
+    latest = json.loads(download(
+        "https://api.github.com/repos/StackVista/image-pipeline/releases/latest"))["tag_name"]
+    match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", latest)
+    if match is None:
+        raise ValueError(f"Expected a stable image-pipeline release: {latest}")
+    major, minor, patch = map(int, match.groups())
+    return f"v{major}.{minor}.{patch + 1}"
+
+
+def update_scanners(trivy_version, grype_version, go_toolchain=None, trivy_release=None):
     action_path = ACTION_DIR / "action.yml"
     checksum_path = ACTION_DIR / "scanner-checksums.txt"
     build_path = ACTION_DIR / "trivy-build.txt"
@@ -88,8 +104,13 @@ def update_scanners(trivy_version, grype_version, go_toolchain=None):
                 new_build["go-toolchain"] = go_toolchain
             new_build["trivy-patch-sha256"] = hashlib.sha256(
                 (ACTION_DIR / "trivy-vex.patch").read_bytes()).hexdigest()
-            if matches[0] == version and new_build == build:
+            if (matches[0] == version and new_build == build
+                    and trivy_release in (None, build.get("trivy-release"))):
                 continue
+            release = trivy_release or next_trivy_release()
+            if not re.fullmatch(r"v\d+\.\d+\.\d+", release):
+                raise ValueError(f"Invalid Trivy binary release: {release}")
+            new_build["trivy-release"] = release
             if matches[0] != version:
                 new_build["trivy-module-sum"] = trivy_module_sum(version)
             with tempfile.TemporaryDirectory() as directory:
@@ -121,7 +142,7 @@ def update_scanners(trivy_version, grype_version, go_toolchain=None):
         action_path.write_text(action)
 
 
-def check_trivy_build():
+def check_trivy_build(output_dir=None):
     action = (ACTION_DIR / "action.yml").read_text()
     versions = re.findall(r"^        TRIVY_VERSION: (0\.\d+\.\d+)$", action, re.MULTILINE)
     if len(versions) != 1:
@@ -132,9 +153,12 @@ def check_trivy_build():
         raise ValueError("trivy-build.txt does not pin the current Trivy patch")
     pins = dict(line.split()[::-1]
                 for line in (ACTION_DIR / "scanner-checksums.txt").read_text().splitlines())
-    for name, digest in trivy_binary_pins(versions[0], build_path).items():
-        if pins.get(name) != digest:
-            raise ValueError(f"Rebuilt {name} does not match scanner-checksums.txt")
+    with tempfile.TemporaryDirectory() as directory:
+        for name, digest in trivy_binary_pins(versions[0], build_path, directory).items():
+            if pins.get(name) != digest:
+                raise ValueError(f"Rebuilt {name} does not match scanner-checksums.txt")
+        if output_dir is not None:
+            shutil.copytree(directory, output_dir, dirs_exist_ok=True)
 
 
 if __name__ == "__main__":
@@ -142,14 +166,18 @@ if __name__ == "__main__":
     parser.add_argument("trivy_version", nargs="?")
     parser.add_argument("grype_version", nargs="?")
     parser.add_argument("--go-toolchain", help="Go toolchain for the patched Trivy build, e.g. go1.27.4")
+    parser.add_argument("--trivy-release", help="Release that will publish new Trivy binaries; defaults to the next patch release")
     parser.add_argument("--check-trivy-build", action="store_true",
                         help="Rebuild the pinned Trivy and compare it with scanner-checksums.txt")
+    parser.add_argument("--output-dir", type=Path, help="Keep verified binaries from --check-trivy-build for release or CI")
     args = parser.parse_args()
     if args.check_trivy_build:
-        if args.trivy_version or args.grype_version or args.go_toolchain:
-            parser.error("--check-trivy-build takes no other arguments")
-        check_trivy_build()
+        if args.trivy_version or args.grype_version or args.go_toolchain or args.trivy_release:
+            parser.error("--check-trivy-build only accepts --output-dir")
+        check_trivy_build(args.output_dir)
+    elif args.output_dir is not None:
+        parser.error("--output-dir requires --check-trivy-build")
     elif not (args.trivy_version and args.grype_version):
         parser.error("trivy_version and grype_version are required")
     else:
-        update_scanners(args.trivy_version, args.grype_version, args.go_toolchain)
+        update_scanners(args.trivy_version, args.grype_version, args.go_toolchain, args.trivy_release)

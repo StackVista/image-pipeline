@@ -10,7 +10,7 @@ Reusable GitHub Actions for building, scanning, attesting, and publishing contai
 | `evaluator/` | Go binary (`image-pipeline-evaluate`) that applies exception policy to scanner output |
 | `schemas/exception.schema.json` | JSON Schema for per-consumer exception files |
 | `vex/repository.yaml` | Trivy VEX hub config |
-| `.github/workflows/` | CI for the actions and evaluator; release pipeline for the evaluator binary |
+| `.github/workflows/` | CI for the actions and evaluator; release pipeline for evaluator and patched Trivy binaries |
 
 Exception YAMLs themselves live in **consumer repositories**, not
 here, and are pointed at via the `exceptions-path` input on the
@@ -106,7 +106,12 @@ features, and a major release for breaking action inputs or outputs.
 
 The tag makes all actions available at that revision and triggers
 `.github/workflows/evaluator-release.yml` to publish evaluator archives,
-checksums and a GitHub Release.
+the patched Trivy Linux binaries, build inputs and checksums on a GitHub Release.
+The action downloads Trivy from the `trivy-release` tag in
+`.github/actions/scan-image/trivy-build.txt` and verifies its pinned binary hash.
+Publish that tag before consumers adopt new Trivy pins. Scanner updates select
+the next patch release by default; use the updater's `--trivy-release` option
+when planning a different release tag.
 
 Consumers must pin the tag's full commit SHA and retain the exact tag in
 the trailing comment:
