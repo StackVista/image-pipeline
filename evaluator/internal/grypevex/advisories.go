@@ -63,8 +63,10 @@ func ApplyAdvisories(image, trivyPath, grypePath, listPath, evidencePath string)
 		return err
 	}
 	var results []rawObject
-	if err := json.Unmarshal(trivy["Results"], &results); err != nil {
-		return err
+	if raw, present := trivy["Results"]; present {
+		if err := json.Unmarshal(raw, &results); err != nil {
+			return fmt.Errorf("parse Trivy Results: %w", err)
+		}
 	}
 	assessments := []advisoryAssessment{}
 	evidence := []advisorySuppression{}
@@ -109,9 +111,11 @@ func ApplyAdvisories(image, trivyPath, grypePath, listPath, evidencePath string)
 			}
 		}
 	}
-	trivy["Results"], err = json.Marshal(results)
-	if err != nil {
-		return err
+	if _, present := trivy["Results"]; present {
+		trivy["Results"], err = json.Marshal(results)
+		if err != nil {
+			return err
+		}
 	}
 	var grype rawObject
 	if grypePath != "" {
@@ -246,7 +250,7 @@ func reportImagePURL(image string, metadata json.RawMessage) (string, error) {
 	}
 	var digest string
 	for _, reference := range source.RepoDigests {
-		if repo, version, ok := strings.Cut(reference, "@"); ok && repo == repository {
+		if repo, version, ok := strings.Cut(reference, "@"); ok && imageRepository(repo) == repository {
 			digest = version
 			break
 		}
@@ -266,6 +270,20 @@ func imageRepository(image string) string {
 	image, _, _ = strings.Cut(image, "@")
 	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {
 		image = image[:i]
+	}
+	image = strings.TrimPrefix(image, "index.docker.io/")
+	first, rest, hasSlash := strings.Cut(image, "/")
+	if first == "docker.io" {
+		if !strings.Contains(rest, "/") {
+			rest = "library/" + rest
+		}
+		return "docker.io/" + rest
+	}
+	if !hasSlash {
+		return "docker.io/library/" + image
+	}
+	if first != "localhost" && !strings.ContainsAny(first, ".:") {
+		return "docker.io/" + image
 	}
 	return image
 }

@@ -152,6 +152,32 @@ func TestAdvisoryVEXWithoutGrypeAndPreservesOtherFields(t *testing.T) {
 	}
 }
 
+func TestAdvisoryVEXAcceptsCleanTrivyReports(t *testing.T) {
+	for _, results := range []string{"omitted", "null", "[]", "[{}]", `[{"Vulnerabilities":null}]`} {
+		t.Run(results, func(t *testing.T) {
+			root := advisoryInputs(t)
+			path := filepath.Join(root, "trivy.json")
+			before, err := readObject(path)
+			require.NoError(t, err)
+			delete(before, "Results")
+			if results != "omitted" {
+				before["Results"] = json.RawMessage(results)
+			}
+			require.NoError(t, writeJSON(path, before))
+			applyAdvisories(t, root, true)
+			after, err := readObject(path)
+			require.NoError(t, err)
+			require.Equal(t, len(before), len(after))
+			for key, raw := range before {
+				require.JSONEq(t, string(raw), string(after[key]))
+			}
+			evidence, err := os.ReadFile(filepath.Join(root, "suppressed.json"))
+			require.NoError(t, err)
+			require.JSONEq(t, `[]`, string(evidence))
+		})
+	}
+}
+
 func TestAdvisoryVEXRetainsUnrelatedFindings(t *testing.T) {
 	root := advisoryInputs(t)
 	trivyPath, grypePath := filepath.Join(root, "trivy.json"), filepath.Join(root, "grype.json")
@@ -249,4 +275,34 @@ func TestSUSERPMIdentityMustAgree(t *testing.T) {
 	}
 	require.False(t, sameSUSERPM("invalid", grype))
 	require.False(t, sameSUSERPM(trivy, "invalid"))
+}
+
+func TestReportImagePURLRecognizesDockerHubAliases(t *testing.T) {
+	metadata := json.RawMessage(`{"Reference":"stackstate/stackstate-cli2@sha256:abc","RepoDigests":["stackstate/stackstate-cli2@sha256:abc"]}`)
+	for _, image := range []string{
+		"docker.io/stackstate/stackstate-cli2@sha256:abc",
+		"index.docker.io/stackstate/stackstate-cli2@sha256:abc",
+		"stackstate/stackstate-cli2@sha256:abc",
+	} {
+		purl, err := reportImagePURL(image, metadata)
+		require.NoError(t, err)
+		require.Equal(t, "pkg:oci/stackstate-cli2@sha256%3Aabc?repository_url=docker.io%2Fstackstate%2Fstackstate-cli2", purl)
+	}
+	_, err := reportImagePURL("quay.io/stackstate/stackstate-cli2@sha256:abc", metadata)
+	require.Error(t, err)
+	_, err = reportImagePURL("docker.io/stackstate/stackstate-cli2@sha256:different", metadata)
+	require.Error(t, err)
+}
+
+func TestImageRepositoryCanonicalNames(t *testing.T) {
+	for image, want := range map[string]string{
+		"busybox:latest":                    "docker.io/library/busybox",
+		"docker.io/busybox:latest":          "docker.io/library/busybox",
+		"index.docker.io/library/busybox:1": "docker.io/library/busybox",
+		"localhost:5000/test/image:1":       "localhost:5000/test/image",
+		"localhost/test/image:1":            "localhost/test/image",
+		"quay.io/stackstate/hadoop:1":       "quay.io/stackstate/hadoop",
+	} {
+		require.Equal(t, want, imageRepository(image), image)
+	}
 }
