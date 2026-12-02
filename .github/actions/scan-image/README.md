@@ -49,10 +49,19 @@ no time-based rotation. Every use verifies the binary or archive against
 `scanner-checksums.txt` from the pinned action before exposing it on `PATH`.
 Cached checksum files are not trusted. Grype also checks the installed version.
 
+Matrix workflows prepare Trivy once per runner architecture with
+[`setup-trivy`](../setup-trivy/action.yml), upload its `binary-path` output as
+a workflow artifact, then pass the name as `trivy-artifact-name` to every
+scan job. Those jobs download the binary and verify it against the action's
+pinned checksum. Missing or corrupt artifacts fail without building from
+source. CVE Reporter's resolver job prepares the binary before its scan matrix;
+the action smoke tests use one preparation job per architecture.
+
+When no artifact is supplied, setup restores the verified binary cache.
 On a Trivy cache miss, `build-trivy.sh` builds the patched source using the
 module sum, Go toolchain and patch hash in `trivy-build.txt`. It uses fresh
 private module/build caches and the Go checksum database, then verifies the
-resulting binary hash before execution. A cold build takes several minutes.
+resulting binary hash before execution. A cold preparation build takes several minutes.
 Grype cache misses download its verified upstream archive.
 
 Updatecli uses `scripts/update-scanner-pins.py` to update scanner versions and

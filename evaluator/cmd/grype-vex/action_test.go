@@ -32,6 +32,30 @@ func TestActionScannerCaching(t *testing.T) {
 	if err := yaml.Unmarshal(data, &action); err != nil {
 		t.Fatal(err)
 	}
+	setupData, err := os.ReadFile("../../../.github/actions/setup-trivy/action.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trivyAction struct {
+		Runs struct {
+			Steps []step `yaml:"steps"`
+		} `yaml:"runs"`
+	}
+	if err := yaml.Unmarshal(setupData, &trivyAction); err != nil {
+		t.Fatal(err)
+	}
+	var combined []step
+	for _, item := range action.Runs.Steps {
+		if item.Uses == "$/.github/actions/setup-trivy" {
+			if item.With["artifact-name"] != "${{ inputs.trivy-artifact-name }}" {
+				t.Fatal("scan-image must forward the prepared artifact to Trivy setup")
+			}
+			combined = append(combined, trivyAction.Runs.Steps...)
+		} else {
+			combined = append(combined, item)
+		}
+	}
+	action.Runs.Steps = combined
 	steps, indices := make(map[string]step), make(map[string]int)
 	cacheSteps := 0
 	for i, step := range action.Runs.Steps {
@@ -44,7 +68,7 @@ func TestActionScannerCaching(t *testing.T) {
 		t.Fatal("only the two scanner binaries may be restored and saved")
 	}
 	for _, scanner := range []struct{ name, label, file, gate, verify string }{
-		{"trivy", "Trivy binary", "/trivy", "", "Verify Trivy binary"},
+		{"trivy", "Trivy binary", "/trivy", "inputs.artifact-name == '' && ", "Verify Trivy binary"},
 		{"grype", "Grype binary download", "/grype.tar.gz", "inputs.with-grype == 'true' && ", "Set up Grype"},
 	} {
 		restore, save := steps["Restore "+scanner.label], steps["Save "+scanner.label]
@@ -65,7 +89,7 @@ func TestActionScannerCaching(t *testing.T) {
 		}
 	}
 	setup := steps["Build Trivy"]
-	if setup.If != "${{ steps.paths.outputs.trivy_install_present != 'true' && steps.trivy-binary-cache.outputs.cache-hit != 'true' }}" ||
+	if setup.If != "${{ inputs.artifact-name == '' && steps.paths.outputs.trivy_install_present != 'true' && steps.trivy-binary-cache.outputs.cache-hit != 'true' }}" ||
 		!strings.Contains(setup.Run, "build-trivy.sh") ||
 		steps["Verify Trivy binary"].Env["TRIVY_INSTALL_CACHE"] != "${{ steps.paths.outputs.trivy_install_cache }}" {
 		t.Fatal("Trivy must build only on misses and always verify before use")
@@ -84,6 +108,8 @@ func TestActionScannerCaching(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trivyVersion := steps["Resolve repo root"].Env["TRIVY_VERSION"]
+	grypeVersion := steps["Resolve repo root"].Env["GRYPE_VERSION"]
 	for _, arch := range []string{"X64", "ARM64"} {
 		for _, present := range []bool{false, true} {
 			root := t.TempDir()
@@ -95,20 +121,20 @@ func TestActionScannerCaching(t *testing.T) {
 			for _, line := range strings.Split(string(checksumData), "\n") {
 				fields := strings.Fields(line)
 				suffix := map[string]string{"X64": "amd64", "ARM64": "arm64"}[arch]
-				if len(fields) == 2 && fields[1] == "trivy_0.76.0_linux_"+suffix {
+				if len(fields) == 2 && fields[1] == "trivy_"+trivyVersion+"_linux_"+suffix {
 					checksum = fields[0]
 				}
 			}
-			trivyCache := filepath.Join(root, ".cache/image-pipeline/trivy/0.76.0", checksum, "Linux-"+arch)
-			grypeCache := filepath.Join(root, ".cache/image-pipeline/grype/0.118.0/Linux-"+arch)
+			trivyCache := filepath.Join(root, ".cache/image-pipeline/trivy", trivyVersion, checksum, "Linux-"+arch)
+			grypeCache := filepath.Join(root, ".cache/image-pipeline/grype", grypeVersion, "Linux-"+arch)
 			if present {
 				writeCLIFile(t, filepath.Join(trivyCache, "trivy"), []byte("binary"))
 				writeCLIFile(t, filepath.Join(grypeCache, "grype.tar.gz"), []byte("archive"))
 			}
 			output := filepath.Join(root, "outputs")
-			command := exec.Command("bash", "-eu", "-c", steps["Resolve repo root"].Run)
-			command.Env = append(os.Environ(), "HOME="+root, "TRIVY_VERSION=0.76.0", "GRYPE_VERSION=0.118.0",
-				"RUNNER_OS=Linux", "RUNNER_ARCH="+arch, "ACTION_PATH="+actionPath, "GITHUB_OUTPUT="+output)
+			command := exec.Command("bash", "-eu", "-c", steps["Resolve Trivy pins"].Run+"\nTRIVY_VERSION=\"$TASK_TEST_TRIVY_VERSION\"\n"+steps["Resolve repo root"].Run)
+			command.Env = append(os.Environ(), "HOME="+root, "TRIVY_VERSION=", "TASK_TEST_TRIVY_VERSION="+trivyVersion, "GRYPE_VERSION="+grypeVersion,
+				"RUNNER_OS=Linux", "RUNNER_ARCH="+arch, "ACTION_PATH="+actionPath, "SETUP_ACTION_PATH="+filepath.Join(actionPath, "../setup-trivy"), "GITHUB_OUTPUT="+output)
 			if log, err := command.CombinedOutput(); err != nil {
 				t.Fatalf("cache resolution: %v\n%s", err, log)
 			}

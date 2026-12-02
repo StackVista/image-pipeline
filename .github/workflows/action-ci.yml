@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - ".github/actions/scan-image/**"
+      - ".github/actions/setup-trivy/**"
       - ".github/actions/scan-sign-push/**"
       - "evaluator/**"
       - "vex/**"
@@ -15,6 +16,7 @@ on:
     branches: [main]
     paths:
       - ".github/actions/scan-image/**"
+      - ".github/actions/setup-trivy/**"
       - ".github/actions/scan-sign-push/**"
       - "evaluator/**"
       - "vex/**"
@@ -48,11 +50,39 @@ jobs:
       - name: Rebuild and test the pinned Trivy
         run: python3 scripts/update-scanner-pins.py --check-trivy-build
 
+  prepare-trivy:
+    name: Prepare verified Trivy (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Prepare Trivy
+        id: trivy
+        uses: $/.github/actions/setup-trivy
+      - name: Share verified binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-${{ matrix.arch }}
+          path: ${{ steps.trivy.outputs.binary-path }}
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
   action-smoke:
     # End-to-end scan coverage for the composite action. Every PR touching the
     # action, evaluator, VEX config, schemas, or this workflow scans both a clean
     # local image and a digest-pinned vulnerable BCI image.
     name: action-smoke (${{ matrix.case.name }} / ${{ matrix.arch }})
+    needs: prepare-trivy
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -102,6 +132,7 @@ jobs:
         continue-on-error: ${{ matrix.case.expected_decision == 'failed' }}
         with:
           image: ${{ matrix.case.image }}
+          trivy-artifact-name: trivy-${{ matrix.arch }}
           mode: ${{ matrix.case.mode }}
           with-grype: "true"
           upload-sarif: "false"
