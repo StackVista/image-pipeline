@@ -74,7 +74,7 @@ jobs:
           name: trivy-${{ matrix.arch }}
           path: ${{ steps.trivy.outputs.binary-path }}
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
           overwrite: true
 
   action-smoke:
