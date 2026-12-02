@@ -1,0 +1,50 @@
+{
+  "SchemaVersion": 2,
+  "Trivy": {
+    "Version": "0.76.0"
+  },
+  "ReportID": "01a236b7-f454-7ba3-86d5-2e7b61b2fce8",
+  "CreatedAt": "2026-12-02T12:25:55.028763776Z",
+  "ArtifactID": "sha256:610d173854d663d124751599c03449867693ec06e43f8501d14aec96c79b4e97",
+  "ArtifactName": "quay.io/stackstate/hadoop:3.5.0-so38",
+  "ArtifactType": "container_image",
+  "Metadata": {
+    "Reference": "quay.io/stackstate/hadoop:3.5.0-so38",
+    "RepoDigests": [
+      "quay.io/stackstate/hadoop@sha256:af9c282c294a47cf2350a4928135c70d52d5d9d38de1f25d039c45e1849098d6"
+    ],
+    "ImageConfig": {
+      "architecture": "amd64"
+    }
+  },
+  "Results": [
+    {
+      "Target": "quay.io/stackstate/hadoop:3.5.0-so38 (sles 15.7)",
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "SUSE-SU-2026:5493-1",
+          "PkgName": "libpcre2-8-0",
+          "PkgIdentifier": {
+            "PURL": "pkg:rpm/suse/libpcre2-8-0@10.42-150600.3.3.1?arch=x86_64&distro=sles-15.7",
+            "UID": "3377e48c2e84abce"
+          },
+          "InstalledVersion": "10.42-150600.3.3.1",
+          "FixedVersion": "10.42-150600.3.6.1",
+          "Severity": "HIGH",
+          "DataSource": {
+            "ID": "suse-cvrf",
+            "Name": "SUSE CVRF",
+            "URL": "https://ftp.suse.com/pub/projects/security/cvrf/"
+          },
+          "Fingerprint": "sha256:a1c3bc5322aa03e20436c5a3cd02ec592a2e772049482f88ae76a273b52f9b43",
+          "References": [
+            "https://bugzilla.suse.com/1283342",
+            "https://www.suse.com/security/cve/CVE-2026-103111/",
+            "https://www.suse.com/support/security/rating/",
+            "https://www.suse.com/support/update/announcement/2026/suse-su-20265493-1/"
+          ]
+        }
+      ]
+    }
+  ]
+}

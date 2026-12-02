@@ -1,12 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/StackVista/image-pipeline/evaluator/internal/grypevex"
 	"gopkg.in/yaml.v3"
 )
 
@@ -119,6 +121,84 @@ func TestActionScannerCaching(t *testing.T) {
 	}
 }
 
+func TestActionAppliesAdvisoryVEXBeforeEvaluation(t *testing.T) {
+	data, err := os.ReadFile("../../../.github/actions/scan-image/action.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var action struct {
+		Runs struct {
+			Steps []struct{ Name, Run string } `yaml:"steps"`
+		} `yaml:"runs"`
+	}
+	if err := yaml.Unmarshal(data, &action); err != nil {
+		t.Fatal(err)
+	}
+	var script string
+	indices := map[string]int{}
+	for i, step := range action.Runs.Steps {
+		indices[step.Name] = i
+		if step.Name == "Apply advisory VEX" {
+			script = step.Run
+		}
+	}
+	if script == "" || indices["Apply advisory VEX"] <= indices["Grype vuln scan"] ||
+		indices["Apply advisory VEX"] >= indices["Evaluate"] {
+		t.Fatal("advisory VEX must run after scanning and before evaluation")
+	}
+	for _, withGrype := range []string{"true", "false"} {
+		t.Run(withGrype, func(t *testing.T) {
+			root := t.TempDir()
+			tools := filepath.Join(root, "tools")
+			binary := filepath.Join(tools, "image-pipeline-grype-vex")
+			writeCLIFile(t, binary, []byte("#!/bin/bash\nexec \"$TASK_TEST_BINARY\" -test.run=^TestCLIHelperProcess$ -- \"$@\"\n"))
+			if err := os.Chmod(binary, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, input := range []string{"csaf", "trivy", "grype"} {
+				data, err := os.ReadFile("../../internal/grypevex/testdata/suse-advisory." + input + ".json")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if input == "csaf" {
+					data, err = grypevex.Convert(data)
+					if err != nil {
+						t.Fatal(err)
+					}
+					input = "vex"
+				}
+				if input != "grype" || withGrype == "true" {
+					writeCLIFile(t, filepath.Join(root, "reports", input+".json"), data)
+				}
+			}
+			writeCLIFile(t, filepath.Join(root, "reports/grype-vex-documents.txt"), []byte("reports/vex.json\n"))
+			command := exec.Command("bash", "-c", script)
+			command.Dir = root
+			command.Env = append(os.Environ(), "PATH="+tools+":"+os.Getenv("PATH"),
+				"INPUT_IMAGE=quay.io/stackstate/hadoop:3.5.0-so38", "INPUT_WITH_GRYPE="+withGrype,
+				"TASK_TEST_BINARY="+os.Args[0], "GRYPE_VEX_TEST_PROCESS=1")
+			if output, err := command.CombinedOutput(); err != nil {
+				t.Fatalf("advisory VEX step failed: %v\n%s", err, output)
+			}
+			data, err := os.ReadFile(filepath.Join(root, "reports/advisory-vex.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var evidence []json.RawMessage
+			if err := json.Unmarshal(data, &evidence); err != nil {
+				t.Fatal(err)
+			}
+			want := 1
+			if withGrype == "true" {
+				want = 2
+			}
+			if len(evidence) != want {
+				t.Fatalf("expected %d applied assessments, got %s", want, data)
+			}
+		})
+	}
+}
+
 func TestActionVEXPreparation(t *testing.T) {
 	data, err := os.ReadFile("../../../.github/actions/scan-image/action.yml")
 	if err != nil {
@@ -153,7 +233,7 @@ func TestActionVEXPreparation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mode := range []string{"gate", "inform"} {
-		for _, scenario := range []string{"unsupported document", "missing index", "all rejected", "internal rejection", "download failure", "download failure without Grype"} {
+		for _, scenario := range []string{"unsupported document", "unsupported document without Grype", "missing index", "missing index without Grype", "all rejected", "internal rejection", "download failure", "download failure without Grype"} {
 			t.Run(mode+"/"+scenario, func(t *testing.T) {
 				root := t.TempDir()
 				tools := filepath.Join(root, "tools")
@@ -166,7 +246,7 @@ func TestActionVEXPreparation(t *testing.T) {
 				writeCLIFile(t, filepath.Join(internal, "index.json"), []byte(`{"packages":[{"format":"openvex","location":"good.json"}]}`))
 				writeCLIFile(t, filepath.Join(internal, "good.json"), []byte(`{"@context":"https://openvex.dev/ns/v0.2.0","statements":[]}`))
 				switch scenario {
-				case "missing index":
+				case "missing index", "missing index without Grype":
 					if err := os.Remove(filepath.Join(rancher, "index.json")); err != nil {
 						t.Fatal(err)
 					}
@@ -188,7 +268,7 @@ func TestActionVEXPreparation(t *testing.T) {
 					}
 				}
 				withGrype := "true"
-				if scenario == "download failure without Grype" {
+				if strings.HasSuffix(scenario, "without Grype") {
 					withGrype = "false"
 				}
 				command := exec.Command("bash", "-c", script)
@@ -200,7 +280,7 @@ func TestActionVEXPreparation(t *testing.T) {
 					"TASK_VEX_CONFIG="+filepath.Join(root, "config"),
 					"TASK_TEST_BINARY="+os.Args[0], "GRYPE_VEX_TEST_PROCESS=1")
 				log, err := command.CombinedOutput()
-				if scenario != "unsupported document" {
+				if !strings.HasPrefix(scenario, "unsupported document") {
 					exit, ok := err.(*exec.ExitError)
 					if !ok || exit.ExitCode() != 1 {
 						t.Fatalf("feed error did not fail action: %v\n%s", err, log)

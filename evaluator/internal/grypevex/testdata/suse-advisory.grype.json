@@ -1,0 +1,45 @@
+{
+  "matches": [
+    {
+      "vulnerability": {
+        "id": "CVE-2026-103111",
+        "severity": "High",
+        "dataSource": "https://www.suse.com/security/cve/CVE-2026-103111",
+        "fix": {
+          "versions": [
+            "0:10.42-150600.3.6.1"
+          ],
+          "state": "fixed",
+          "available": [
+            {
+              "version": "0:10.42-150600.3.6.1",
+              "date": "2026-11-29",
+              "kind": "first-observed"
+            }
+          ]
+        }
+      },
+      "artifact": {
+        "name": "libpcre2-8-0",
+        "version": "10.42-150600.3.3.1",
+        "type": "rpm",
+        "purl": "pkg:rpm/sles/libpcre2-8-0@10.42-150600.3.3.1?arch=x86_64&distro=sles-15.7&upstream=pcre2-10.42-150600.3.3.1.src.rpm",
+        "locations": [
+          {
+            "path": "/usr/lib/sysimage/rpm/Packages.db",
+            "layerID": "sha256:075fdec0f352d99897033b680294903f210e326f679786fb703d887ffa6b2537",
+            "accessPath": "/usr/lib/sysimage/rpm/Packages.db",
+            "annotations": {
+              "evidence": "primary"
+            }
+          }
+        ]
+      },
+      "relatedVulnerabilities": [
+        {
+          "id": "CVE-2026-103111"
+        }
+      ]
+    }
+  ]
+}

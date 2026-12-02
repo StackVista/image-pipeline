@@ -183,15 +183,13 @@ runs:
         fi
 
         vex_cache="${TRIVY_CACHE_DIR:-${HOME}/.cache/trivy}/vex/repositories"
-        if [ "${INPUT_WITH_GRYPE}" = "true" ]; then
-          if ! image-pipeline-grype-vex \
+        if ! image-pipeline-grype-vex \
             --cache-dir "${vex_cache}" \
             --config ~/.trivy/vex/repository.yaml \
             --output-dir reports/grype-vex \
             --documents-list reports/grype-vex-documents.txt \
             --mode "${INPUT_MODE}"; then
-            vex_unavailable "Indexed VEX documents could not be prepared for Grype"
-          fi
+          vex_unavailable "Indexed VEX documents could not be prepared for scanners"
         fi
 
     - name: Log in to source registry
@@ -319,6 +317,25 @@ runs:
         echo "::group::Grype vuln report (table)"
         grype "${INPUT_IMAGE}" "${vex_args[@]}" "${skip_args[@]}" --by-cve --only-fixed -o table -o "json=reports/grype.json"
         echo "::endgroup::"
+
+    - name: Apply advisory VEX
+      shell: bash
+      env:
+        INPUT_IMAGE: ${{ inputs.image }}
+        INPUT_WITH_GRYPE: ${{ inputs.with-grype }}
+      run: |
+        set -euo pipefail
+        args=(
+          --apply-advisories
+          --image "${INPUT_IMAGE}"
+          --trivy-json reports/trivy.json
+          --documents-list reports/grype-vex-documents.txt
+          --suppression-report reports/advisory-vex.json
+        )
+        if [ "${INPUT_WITH_GRYPE}" = "true" ]; then
+          args+=(--grype-json reports/grype.json)
+        fi
+        image-pipeline-grype-vex "${args[@]}"
 
     - name: Evaluate
       id: evaluate

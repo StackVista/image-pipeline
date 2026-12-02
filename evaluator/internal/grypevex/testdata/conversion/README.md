@@ -7,7 +7,7 @@ files side by side to inspect the conversion.
 | Example | Input | Expected result |
 |---|---|---|
 | [Rancher MinIO](rancher-minio/) | Unchanged Rancher report: 24 vulnerability entries, 17 component relationships, multiple package versions and CVE/GO/GHSA aliases | 84 statements, each retaining the MinIO parent and exact component version |
-| [Rancher ZooKeeper](rancher-zookeeper/) | Unchanged Rancher report containing a Jackson CVE and SUSE advisory identifiers | One image-scoped Jackson statement; unsupported SUSE identifiers are omitted |
+| [Rancher ZooKeeper](rancher-zookeeper/) | Unchanged Rancher report containing a Jackson CVE and SUSE advisory identifiers | Image-scoped statements preserving the Jackson CVE and SUSE advisories |
 | [Two images](two-images/) | Synthetic: the same CVE and Jackson version in two images, with different statuses | ZooKeeper is `not_affected`; the example service is `affected`, with remediation text and its latest date |
 | [Grouped dispositions](grouped-dispositions/) | Synthetic: group-scoped flags, impact text and remediations; an entry without `cve`; fixed and investigating products | Ten statements preserving each image scope, both GHSA/GO aliases and all four supported statuses |
 | [Unsafe relationship](unsafe-relationship/) | Synthetic: a relationship carries an additional image digest constraint | An explicit error and no output document |
@@ -35,8 +35,7 @@ annotation applies only to its members. An input with GHSA and GO identifiers
 produces statements for both identifiers even when it has no `cve` field.
 
 CSAF-only descriptions, scores and notes are not copied into this compatibility
-format. In particular, the ZooKeeper example documents the current omission of
-`SUSE-SU-*` identifiers; it does not mean those source entries were absent.
+format. Vulnerability identifiers in both `cve` and `ids` are retained.
 
 ## Run the comparison
 

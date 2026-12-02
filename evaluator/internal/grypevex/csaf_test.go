@@ -86,6 +86,11 @@ func TestConvertRejectsUnresolvableOrAmbiguousScope(t *testing.T) {
 	}{
 		{"unknown parent", func(s *advisory) { s.ProductTree.Relationships[0].Parent = "unknown" }},
 		{"unknown component", func(s *advisory) { s.ProductTree.Relationships[0].Product = "unknown" }},
+		{"unknown advisory product", func(s *advisory) {
+			s.Vulnerabilities[0].CVE = ""
+			s.Vulnerabilities[0].IDs = []identifier{{Text: "SUSE-SU-2026:5493-1"}}
+			s.Vulnerabilities[0].ProductStatus = map[string][]string{"fixed": {"unknown"}}
+		}},
 		{"unsupported relationship", func(s *advisory) { s.ProductTree.Relationships[0].Category = "optional_component_of" }},
 		{"relationship cycle", func(s *advisory) { s.ProductTree.Relationships[0].Product = "jackson-in-zookeeper" }},
 		{"missing component purl", func(s *advisory) { delete(s.ProductTree.Branches[0].Branches[1].Product.Helper, "purl") }},
@@ -148,6 +153,10 @@ func TestConvertPreservesVulnerabilityIdentifiers(t *testing.T) {
 		{"GHSA without CVE", "", []identifier{{Text: "GHSA-5jmj-h7xm-6q6v"}}, []string{"GHSA-5jmj-h7xm-6q6v"}},
 		{"GO without CVE", "", []identifier{{Text: "GO-2026-5932"}}, []string{"GO-2026-5932"}},
 		{"CVE in ids", "", []identifier{{Text: "CVE-2026-54515"}}, []string{"CVE-2026-54515"}},
+		{"SUSE advisory", "", []identifier{{Text: "SUSE-SU-2026:5493-1"}}, []string{"SUSE-SU-2026:5493-1"}},
+		{"advisory aliases", "CVE-2026-103111", []identifier{
+			{Text: " SUSE-SU-2026:5493-1 "}, {Text: "CVE-2026-103111"}, {Text: ""},
+		}, []string{"CVE-2026-103111", "SUSE-SU-2026:5493-1"}},
 		{"aliases", "CVE-2026-54515", []identifier{
 			{Text: "CVE-2026-54515"}, {Text: "GHSA-5jmj-h7xm-6q6v"}, {Text: "GHSA-5jmj-h7xm-6q6v"},
 		}, []string{"CVE-2026-54515", "GHSA-5jmj-h7xm-6q6v"}},

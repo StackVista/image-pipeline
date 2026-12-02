@@ -23,6 +23,215 @@
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "vulnerable_code_not_in_execute_path"
+    },
+    {
+      "vulnerability": {
+        "name": "SUSE-SU-2026:2485-1"
+      },
+      "timestamp": "2026-10-20T21:41:46Z",
+      "products": [
+        {
+          "@id": "pkg:oci/zookeeper?repository_url=quay.io/stackstate/zookeeper",
+          "subcomponents": [
+            {
+              "@id": "pkg:rpm/suse/libfdisk1"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "vulnerable_code_not_in_execute_path"
+    },
+    {
+      "vulnerability": {
+        "name": "SUSE-SU-2026:2485-1"
+      },
+      "timestamp": "2026-10-20T21:41:46Z",
+      "products": [
+        {
+          "@id": "pkg:oci/zookeeper?repository_url=quay.io/stackstate/zookeeper",
+          "subcomponents": [
+            {
+              "@id": "pkg:rpm/suse/libmount1"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "vulnerable_code_not_in_execute_path"
+    },
+    {
+      "vulnerability": {
+        "name": "SUSE-SU-2026:2528-1"
+      },
+      "timestamp": "2026-10-20T21:41:46Z",
+      "products": [
+        {
+          "@id": "pkg:oci/zookeeper?repository_url=quay.io/stackstate/zookeeper",
+          "subcomponents": [
+            {
+              "@id": "pkg:rpm/suse/libsqlite3-0"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "vulnerable_code_not_in_execute_path"
+    },
+    {
+      "vulnerability": {
+        "name": "SUSE-SU-2026:3163-1"
+      },
+      "timestamp": "2026-10-20T21:41:46Z",
+      "products": [
+        {
+          "@id": "pkg:oci/zookeeper?repository_url=quay.io/stackstate/zookeeper",
+          "subcomponents": [
+            {
+              "@id": "pkg:rpm/suse/pam"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "vulnerable_code_not_in_execute_path"
+    },
+    {
+      "vulnerability": {
+        "name": "SUSE-SU-2026:3270-1"
+      },
+      "timestamp": "2026-10-20T21:41:46Z",
+      "products": [
+        {
+          "@id": "pkg:oci/zookeeper?repository_url=quay.io/stackstate/zookeeper",
+          "subcomponents": [
+            {
+              "@id": "pkg:rpm/suse/libasound2"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "vulnerable_code_not_in_execute_path"
+    },
+    {
+      "vulnerability": {
+        "name": "SUSE-SU-2026:3330-1"
+      },
+      "timestamp": "2026-10-20T21:41:46Z",
+      "products": [
+        {
+          "@id": "pkg:oci/zookeeper?repository_url=quay.io/stackstate/zookeeper",
+          "subcomponents": [
+            {
+              "@id": "pkg:rpm/suse/libssh-config"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "vulnerable_code_not_in_execute_path"
+    },
+    {
+      "vulnerability": {
+        "name": "SUSE-SU-2026:3330-1"
+      },
+      "timestamp": "2026-10-20T21:41:46Z",
+      "products": [
+        {
+          "@id": "pkg:oci/zookeeper?repository_url=quay.io/stackstate/zookeeper",
+          "subcomponents": [
+            {
+              "@id": "pkg:rpm/suse/libssh4"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "vulnerable_code_not_in_execute_path"
+    },
+    {
+      "vulnerability": {
+        "name": "SUSE-SU-2026:3341-1"
+      },
+      "timestamp": "2026-10-20T21:41:46Z",
+      "products": [
+        {
+          "@id": "pkg:oci/zookeeper?repository_url=quay.io/stackstate/zookeeper",
+          "subcomponents": [
+            {
+              "@id": "pkg:rpm/suse/libglib-2_0-0"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "vulnerable_code_not_in_execute_path"
+    },
+    {
+      "vulnerability": {
+        "name": "SUSE-SU-2026:3592-1"
+      },
+      "timestamp": "2026-10-20T21:41:46Z",
+      "products": [
+        {
+          "@id": "pkg:oci/zookeeper?repository_url=quay.io/stackstate/zookeeper",
+          "subcomponents": [
+            {
+              "@id": "pkg:rpm/suse/gzip"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "vulnerable_code_not_in_execute_path"
+    },
+    {
+      "vulnerability": {
+        "name": "SUSE-SU-2026:3600-1"
+      },
+      "timestamp": "2026-10-20T21:41:46Z",
+      "products": [
+        {
+          "@id": "pkg:oci/zookeeper?repository_url=quay.io/stackstate/zookeeper",
+          "subcomponents": [
+            {
+              "@id": "pkg:rpm/suse/rpm-ndb"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "vulnerable_code_not_in_execute_path"
+    },
+    {
+      "vulnerability": {
+        "name": "SUSE-SU-2026:4414-1"
+      },
+      "timestamp": "2026-10-20T21:41:46Z",
+      "products": [
+        {
+          "@id": "pkg:oci/zookeeper?repository_url=quay.io%2Fstackstate%2Fzookeeper",
+          "subcomponents": [
+            {
+              "@id": "pkg:rpm/suse/libopenssl-3-fips-provider"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "vulnerable_code_not_in_execute_path"
     }
   ]
 }

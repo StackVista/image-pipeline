@@ -14,7 +14,7 @@ Input/output reference: [`action.yml`](./action.yml).
 1. Builds and installs the evaluator and Grype VEX adapter from this
    repo. The action ref pins both binaries.
 2. Downloads the configured VEX repositories and prepares their indexed
-   documents for Grype.
+   documents for scanner compatibility.
 3. Runs **Trivy** secrets scan with bounded retries (no exception path —
    secrets fail closed).
 4. Runs **Trivy** vuln scan with bounded retries, with `--vex repo`
@@ -22,11 +22,13 @@ Input/output reference: [`action.yml`](./action.yml).
 5. Optionally runs **Grype** with `--only-fixed` and the indexed OpenVEX
    documents plus local conversions of indexed CSAF documents. Grype
    omits findings without an available fix.
-6. Runs the evaluator against the merged findings + the consumer's
+6. Applies scoped SUSE advisory VEX to both reports and records the removed
+   findings in `reports/advisory-vex.json`.
+7. Runs the evaluator against the merged findings + the consumer's
    exception files; emits SARIF.
-7. Uploads SARIF to GHAS Code Scanning (best-effort; failure does
+8. Uploads SARIF to GHAS Code Scanning (best-effort; failure does
    not mask the gate).
-8. Exits non-zero if any finding is unmanaged or has an expired
+9. Exits non-zero if any finding is unmanaged or has an expired
    exception.
 
 ## Scanner Retries
@@ -89,10 +91,24 @@ either mode.
 Conversion rejects nested relationships, relationship identification helpers,
 unrepresentable extra identifiers, conflicting statuses, and affected
 assessments without remediation. Supported mappings retain PURL scopes,
-CVE/GHSA/GO identifiers, group-scoped justifications and impacts, and affected
+all vulnerability identifiers, group-scoped justifications and impacts, and affected
 remediation text with its latest date.
 
-Conversion omits other advisory identifiers, CVSS rescoring, assessment dates,
+Trivy's CSAF reader matches only `cve`, so advisory assessments stored in `ids`
+need a compatibility pass after scanning. It matches the prepared OpenVEX against
+the report's image digest and package PURL, keeping repository, version and
+qualifier constraints. The first matching hub takes precedence; the latest
+matching statement must be `not_affected` or `fixed`.
+
+For Grype, the pass maps suppressed SUSE advisories to CVEs only through explicit
+SUSE CVE-page references in Trivy's `suse-cvrf` findings. It requires the same RPM
+name, installed version, architecture and SLES distro. This accommodates Trivy's
+`suse` and Grype's `sles` RPM namespaces. An explicit affected or investigating
+CVE statement keeps the Grype finding. Every removal retains the original
+finding, advisory ID, matched document and status in `reports/advisory-vex.json`.
+This pass also runs when Grype is disabled.
+
+Conversion omits CVSS rescoring, assessment dates,
 revision history, and other metadata. See the
 [input/expected-output examples](../../../evaluator/internal/grypevex/testdata/conversion/README.md)
 for details.

@@ -299,10 +299,7 @@ func vulnerabilityIDs(cve string, ids []identifier) []string {
 	}
 	add(cve)
 	for _, id := range ids {
-		if strings.HasPrefix(id.Text, "CVE-") || strings.HasPrefix(id.Text, "GHSA-") ||
-			strings.HasPrefix(id.Text, "GO-") {
-			add(id.Text)
-		}
+		add(id.Text)
 	}
 	return result
 }

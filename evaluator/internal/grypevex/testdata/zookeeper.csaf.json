@@ -56,10 +56,6 @@
           "cvss_v3": {"version": "3.1", "baseScore": 5.3}
         }
       ]
-    },
-    {
-      "ids": [{"system_name": "SUSE", "text": "SUSE-SU-2026:0001-1"}],
-      "product_status": {"fixed": ["unresolved-advisory-product"]}
     }
   ]
 }
