@@ -286,7 +286,7 @@ func TestReportImagePURLRecognizesDockerHubAliases(t *testing.T) {
 	} {
 		purl, err := reportImagePURL(image, metadata)
 		require.NoError(t, err)
-		require.Equal(t, "pkg:oci/stackstate-cli2@sha256%3Aabc?repository_url=docker.io%2Fstackstate%2Fstackstate-cli2", purl)
+		require.Equal(t, "pkg:oci/stackstate-cli2@sha256%3Aabc?repository_url=index.docker.io%2Fstackstate%2Fstackstate-cli2", purl)
 	}
 	_, err := reportImagePURL("quay.io/stackstate/stackstate-cli2@sha256:abc", metadata)
 	require.Error(t, err)
@@ -296,13 +296,61 @@ func TestReportImagePURLRecognizesDockerHubAliases(t *testing.T) {
 
 func TestImageRepositoryCanonicalNames(t *testing.T) {
 	for image, want := range map[string]string{
-		"busybox:latest":                    "docker.io/library/busybox",
-		"docker.io/busybox:latest":          "docker.io/library/busybox",
-		"index.docker.io/library/busybox:1": "docker.io/library/busybox",
+		"busybox:latest":                    "index.docker.io/library/busybox",
+		"docker.io/busybox:latest":          "index.docker.io/library/busybox",
+		"index.docker.io/library/busybox:1": "index.docker.io/library/busybox",
 		"localhost:5000/test/image:1":       "localhost:5000/test/image",
 		"localhost/test/image:1":            "localhost/test/image",
 		"quay.io/stackstate/hadoop:1":       "quay.io/stackstate/hadoop",
 	} {
 		require.Equal(t, want, imageRepository(image), image)
 	}
+}
+
+func TestAdvisoryVEXMatchesDockerHubSpellings(t *testing.T) {
+	for _, published := range []string{"index.docker.io", "docker.io"} {
+		for _, input := range []string{"index.docker.io/", "docker.io/", ""} {
+			t.Run(published+"/"+input, func(t *testing.T) {
+				root := advisoryInputs(t)
+				path := filepath.Join(root, "vex.json")
+				data, err := os.ReadFile(path)
+				require.NoError(t, err)
+				doc := decoded(t, data)
+				doc.Statements[0].Products[0].ID = "pkg:oci/hadoop?repository_url=" + published + "%2Fsuse-observability%2Fhadoop"
+				require.NoError(t, writeJSON(path, doc))
+				trivyPath := filepath.Join(root, "trivy.json")
+				report, err := readObject(trivyPath)
+				require.NoError(t, err)
+				report["Metadata"] = json.RawMessage(`{"Reference":"suse-observability/hadoop:1","RepoDigests":["suse-observability/hadoop@sha256:abc"]}`)
+				require.NoError(t, writeJSON(trivyPath, report))
+				require.NoError(t, ApplyAdvisories(input+"suse-observability/hadoop:1", trivyPath,
+					filepath.Join(root, "grype.json"), filepath.Join(root, "documents.txt"), filepath.Join(root, "suppressed.json")))
+				requireScanCounts(t, root, 0, 0)
+			})
+		}
+	}
+}
+
+func TestDockerHubAliasesKeepLatestAssessment(t *testing.T) {
+	root := advisoryInputs(t)
+	path := filepath.Join(root, "vex.json")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	doc := decoded(t, data)
+	doc.Statements[0].Products[0].ID = "pkg:oci/hadoop?repository_url=index.docker.io%2Fsuse-observability%2Fhadoop"
+	latest := doc.Statements[0]
+	latest.Products = append([]product(nil), latest.Products...)
+	latest.Products[0].ID = "pkg:oci/hadoop?repository_url=docker.io%2Fsuse-observability%2Fhadoop"
+	latest.Status, latest.Justification, latest.ImpactStatement = "under_investigation", "", ""
+	latest.Timestamp = "2026-12-02T12:00:00Z"
+	doc.Statements = append(doc.Statements, latest)
+	require.NoError(t, writeJSON(path, doc))
+	trivyPath := filepath.Join(root, "trivy.json")
+	report, err := readObject(trivyPath)
+	require.NoError(t, err)
+	report["Metadata"] = json.RawMessage(`{"Reference":"suse-observability/hadoop:1","RepoDigests":["suse-observability/hadoop@sha256:abc"]}`)
+	require.NoError(t, writeJSON(trivyPath, report))
+	require.NoError(t, ApplyAdvisories("docker.io/suse-observability/hadoop:1", trivyPath,
+		filepath.Join(root, "grype.json"), filepath.Join(root, "documents.txt"), filepath.Join(root, "suppressed.json")))
+	requireScanCounts(t, root, 1, 1)
 }

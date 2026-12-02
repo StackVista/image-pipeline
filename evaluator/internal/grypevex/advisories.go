@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/anchore/packageurl-go"
 	vex "github.com/openvex/go-vex/pkg/vex"
@@ -182,17 +183,20 @@ func ApplyAdvisories(image, trivyPath, grypePath, listPath, evidencePath string)
 func matchingAssessment(documents []vex.VEX, paths []string, id, image, purl string) (advisoryAssessment, error) {
 	assessment := advisoryAssessment{ID: id, PURL: purl}
 	for i, document := range documents {
-		matches := document.Matches(id, image, []string{purl})
-		kept := matches[:0]
-		for _, match := range matches {
-			if statementMatchesScope(match, image, purl) {
-				kept = append(kept, match)
+		var matches []vex.Statement
+		for _, match := range document.Statements {
+			if match.Vulnerability.Matches(id) && statementMatchesScope(match, image, purl) {
+				matches = append(matches, match)
 			}
 		}
-		matches = kept
 		if len(matches) == 0 {
 			continue
 		}
+		var timestamp time.Time
+		if document.Timestamp != nil {
+			timestamp = *document.Timestamp
+		}
+		vex.SortStatements(matches, timestamp)
 		latest := matches[len(matches)-1]
 		if err := latest.Validate(); err != nil {
 			return assessment, fmt.Errorf("invalid matching VEX statement in %s: %w", paths[i], err)
@@ -228,11 +232,22 @@ func componentMatchesPURL(component vex.Component, target string) bool {
 	for _, candidate := range []string{component.ID, component.Identifiers[vex.PURL]} {
 		p, err := packageurl.FromString(candidate)
 		// go-vex's PURL matcher ignores subpaths.
-		if err == nil && (p.Subpath == "" || p.Subpath == t.Subpath) && vex.PurlMatches(candidate, target) {
+		if err == nil && (p.Subpath == "" || p.Subpath == t.Subpath) && vex.PurlMatches(canonicalPURL(p), canonicalPURL(t)) {
 			return true
 		}
 	}
 	return false
+}
+
+func canonicalPURL(p packageurl.PackageURL) string {
+	if p.Type == "oci" {
+		for i, qualifier := range p.Qualifiers {
+			if qualifier.Key == "repository_url" {
+				p.Qualifiers[i].Value = canonicalRepository(qualifier.Value)
+			}
+		}
+	}
+	return p.String()
 }
 
 func reportImagePURL(image string, metadata json.RawMessage) (string, error) {
@@ -271,19 +286,23 @@ func imageRepository(image string) string {
 	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {
 		image = image[:i]
 	}
+	return canonicalRepository(image)
+}
+
+func canonicalRepository(image string) string {
 	image = strings.TrimPrefix(image, "index.docker.io/")
 	first, rest, hasSlash := strings.Cut(image, "/")
 	if first == "docker.io" {
 		if !strings.Contains(rest, "/") {
 			rest = "library/" + rest
 		}
-		return "docker.io/" + rest
+		return "index.docker.io/" + rest
 	}
 	if !hasSlash {
-		return "docker.io/library/" + image
+		return "index.docker.io/library/" + image
 	}
 	if first != "localhost" && !strings.ContainsAny(first, ".:") {
-		return "docker.io/" + image
+		return "index.docker.io/" + image
 	}
 	return image
 }

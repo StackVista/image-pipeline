@@ -97,7 +97,8 @@ remediation text with its latest date.
 Trivy's CSAF reader matches only `cve`, so advisory assessments stored in `ids`
 need a compatibility pass after scanning. It matches the prepared OpenVEX against
 the report's image digest and package PURL, keeping repository, version and
-qualifier constraints. The first matching hub takes precedence; the latest
+qualifier constraints. Docker Hub repository aliases normalize to `index.docker.io`.
+The first matching document takes precedence; the latest
 matching statement must be `not_affected` or `fixed`.
 
 For Grype, the pass maps suppressed SUSE advisories to CVEs only through explicit
