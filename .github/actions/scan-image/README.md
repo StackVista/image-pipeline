@@ -69,6 +69,8 @@ Only image-pipeline builds Trivy from source. `build-trivy.sh` uses the pinned
 module sum, toolchain and patch hash with fresh private caches and the Go checksum
 database. The release workflow rebuilds both architectures, checks their pinned
 hashes, and attaches the binaries and build inputs to the GitHub Release.
+It rejects future pins and unavailable older pins before publishing, then
+downloads both published binaries and verifies their hashes.
 Producer smoke tests use the same checked binaries before publication through
 `TRIVY_BINARY`, which must match the action's checksum even when a cache exists.
 

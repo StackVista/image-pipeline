@@ -182,9 +182,10 @@ class ScannerPinUpdates(unittest.TestCase):
                         self.assertFalse((fixture.root / "release").exists())
 
     def test_release_selection(self):
-        with patch.object(updater, "download", return_value=b'{"tag_name":"v1.2.3"}'):
+        tags = "a refs/tags/v1.2.3\nb refs/tags/v1.1.9\nc refs/tags/v1.3.0-rc1\n"
+        with patch.object(updater.subprocess, "check_output", return_value=tags):
             self.assertEqual(updater.next_trivy_release(), "v1.2.4")
-        with patch.object(updater, "download", return_value=b'{"tag_name":"v1.2.4-rc1"}'):
+        with patch.object(updater.subprocess, "check_output", return_value="a refs/tags/v1.3.0-rc1\n"):
             with self.assertRaises(ValueError):
                 updater.next_trivy_release()
         with tempfile.TemporaryDirectory() as directory:
@@ -197,6 +198,61 @@ class ScannerPinUpdates(unittest.TestCase):
                 next_release.assert_not_called()
                 with self.assertRaises(ValueError):
                     updater.update_scanners("0.76.0", "0.118.0", trivy_release="main")
+
+    def test_published_release_assets(self):
+        for case in ("matching", "older pin", "future pin", "invalid tag", "missing asset",
+                     "wrong binary", "missing architecture"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                fixture = Fixture(Path(directory))
+                tag = "v1.0.3" if case == "older pin" else "v1.0.2"
+                if case == "future pin":
+                    tag = "v1.0.1"
+                elif case == "invalid tag":
+                    tag = "main"
+                elif case == "missing architecture":
+                    fixture.checksums.write_text(fixture.checksum_text.splitlines()[0] + "\n")
+                pins = updater.read_pins(fixture.build)
+
+                def download(url):
+                    arch = url.rsplit("_", 1)[-1]
+                    self.assertIn(arch, updater.ARCHES)
+                    self.assertIn(url.split("/")[-2], ("v1.0.2", tag))
+                    if case == "missing asset":
+                        raise OSError("not found")
+                    if case == "wrong binary":
+                        return b"untrusted"
+                    return built("0.76.0", arch, pins["go-toolchain"],
+                                 pins["trivy-patch-sha256"], pins["trivy-module-sum"])
+
+                with patch.object(updater, "ACTION_DIR", fixture.root), \
+                        patch.object(updater, "download", side_effect=download) as fetch:
+                    if case in ("matching", "older pin"):
+                        updater.check_trivy_release(tag)
+                        self.assertEqual(fetch.call_count, 4 if case == "older pin" else 2)
+                    else:
+                        with self.assertRaises((ValueError, OSError)):
+                            updater.check_trivy_release(tag)
+                        if case in ("future pin", "invalid tag", "missing architecture"):
+                            fetch.assert_not_called()
+
+    def test_future_release_pin_stops_build(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(Path(directory))
+            with patch.object(updater, "ACTION_DIR", fixture.root), \
+                    patch.object(updater, "build_trivy") as builder:
+                with self.assertRaises(ValueError):
+                    updater.check_trivy_build(release_tag="v1.0.1")
+                builder.assert_not_called()
+
+    def test_missing_older_release_stops_build(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Fixture(Path(directory))
+            with patch.object(updater, "ACTION_DIR", fixture.root), \
+                    patch.object(updater, "build_trivy") as builder, \
+                    patch.object(updater, "download", side_effect=OSError("not found")):
+                with self.assertRaises(OSError):
+                    updater.check_trivy_build(release_tag="v1.0.3")
+                builder.assert_not_called()
 
 
 if __name__ == "__main__":

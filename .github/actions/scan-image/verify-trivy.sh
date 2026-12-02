@@ -15,7 +15,7 @@ download_dir=""
 trap 'if [ -n "${download_dir}" ]; then rm -rf -- "${download_dir}"; fi' EXIT
 if [ -z "${TRIVY_BINARY:-}" ] && [ ! -s "${binary}" ]; then
   release="$(awk '$1 == "trivy-release" && NF == 2 { print $2; count++ } END { if (count != 1) exit 1 }' \
-    "${ACTION_PATH}/trivy-build.txt")"
+    "${ACTION_PATH}/trivy-build.txt")" || { echo "::error::Expected one trivy-release pin"; exit 1; }
   [[ "${release}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Invalid Trivy release tag"; exit 1; }
   download_dir="$(mktemp -d "${RUNNER_TEMP}/trivy-download.XXXXXX")"
   binary="${download_dir}/trivy"

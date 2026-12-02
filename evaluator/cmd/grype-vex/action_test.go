@@ -47,9 +47,6 @@ func TestActionScannerCaching(t *testing.T) {
 	var combined []step
 	for _, item := range action.Runs.Steps {
 		if item.Uses == "$/.github/actions/setup-trivy" {
-			if item.With["artifact-name"] != "${{ inputs.trivy-artifact-name }}" {
-				t.Fatal("scan-image must forward the prepared artifact to Trivy setup")
-			}
 			combined = append(combined, trivyAction.Runs.Steps...)
 		} else {
 			combined = append(combined, item)
@@ -68,7 +65,7 @@ func TestActionScannerCaching(t *testing.T) {
 		t.Fatal("only the two scanner binaries may be restored and saved")
 	}
 	for _, scanner := range []struct{ name, label, file, gate, verify string }{
-		{"trivy", "Trivy binary", "/trivy", "inputs.artifact-name == '' && ", "Verify Trivy binary"},
+		{"trivy", "Trivy binary", "/trivy", "env.TRIVY_BINARY == '' && ", "Install verified Trivy release"},
 		{"grype", "Grype binary download", "/grype.tar.gz", "inputs.with-grype == 'true' && ", "Set up Grype"},
 	} {
 		restore, save := steps["Restore "+scanner.label], steps["Save "+scanner.label]
@@ -88,11 +85,15 @@ func TestActionScannerCaching(t *testing.T) {
 			t.Fatalf("%s must be verified before saving or scanning", scanner.name)
 		}
 	}
-	setup := steps["Build Trivy"]
-	if setup.If != "${{ inputs.artifact-name == '' && steps.paths.outputs.trivy_install_present != 'true' && steps.trivy-binary-cache.outputs.cache-hit != 'true' }}" ||
-		!strings.Contains(setup.Run, "build-trivy.sh") ||
-		steps["Verify Trivy binary"].Env["TRIVY_INSTALL_CACHE"] != "${{ steps.paths.outputs.trivy_install_cache }}" {
-		t.Fatal("Trivy must build only on misses and always verify before use")
+	for _, item := range trivyAction.Runs.Steps {
+		if strings.Contains(item.Run, "build-trivy.sh") || strings.HasPrefix(item.Uses, "actions/setup-go@") {
+			t.Fatal("consumer Trivy setup must never build from source")
+		}
+	}
+	setup := steps["Install verified Trivy release"]
+	if setup.If != "" || !strings.Contains(setup.Run, "verify-trivy.sh") ||
+		setup.Env["TRIVY_INSTALL_CACHE"] != "${{ steps.paths.outputs.trivy_install_cache }}" {
+		t.Fatal("Trivy must always verify the cached or downloaded binary before use")
 	}
 	if strings.Contains(steps["Trivy vuln scan"].Run, "--skip-db-update") ||
 		strings.Contains(steps["Trivy vuln scan"].Run, "--skip-java-db-update") ||

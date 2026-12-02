@@ -6,6 +6,7 @@
 
 # goreleaser
 /dist/
+/trivy-release/
 
 .claude
 .pytest_cache

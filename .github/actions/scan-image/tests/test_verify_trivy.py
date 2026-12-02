@@ -92,6 +92,8 @@ esac
                 )
                 success = case in ("amd64", "arm64", "cache hit", "candidate")
                 self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+                if case in ("missing release", "duplicate release", "invalid release"):
+                    self.assertIn("::error::", result.stdout + result.stderr)
                 self.assertEqual((root / "download-called").exists(), case in (
                     "amd64", "arm64", "download failure", "empty download", "corrupt download"))
                 self.assertFalse((root / "executed").exists())
