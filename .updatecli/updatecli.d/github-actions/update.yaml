@@ -95,6 +95,7 @@ targets:
           files:
             - ".github/actions/scan-image/action.yml"
             - ".github/actions/scan-image/scanner-checksums.txt"
+            - ".github/actions/scan-image/trivy-build.txt"
 
   actionsBuildxVersion:
     name: "composite actions: bump pinned Buildx version"

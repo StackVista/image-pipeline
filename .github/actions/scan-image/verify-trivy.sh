@@ -7,7 +7,7 @@ case "$(uname -s)/$(uname -m)" in
 esac
 binary="${TRIVY_INSTALL_CACHE}/trivy"
 if [ ! -s "${binary}" ]; then
-  binary="${RUNNER_TEMP}/image-pipeline-trivy-download/trivy-bin/trivy"
+  binary="${RUNNER_TEMP}/image-pipeline-trivy-build/trivy"
 fi
 checksum="$(awk -v name="trivy_${TRIVY_VERSION}_linux_${arch}" \
   '$2 == name { print $1; count++ } END { if (count != 1) exit 1 }' \

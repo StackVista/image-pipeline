@@ -16,29 +16,36 @@ func main() {
 	output := flag.String("output-dir", "", "Directory for locally converted VEX documents")
 	list := flag.String("documents-list", "", "Output file listing Grype VEX document paths")
 	mode := flag.String("mode", "gate", "gate or inform")
-	apply := flag.Bool("apply-advisories", false, "Apply advisory VEX to scanner reports")
-	image := flag.String("image", "", "Scanned image reference")
-	trivy := flag.String("trivy-json", "", "Trivy JSON report to filter")
-	grype := flag.String("grype-json", "", "Optional Grype JSON report to filter")
-	evidence := flag.String("suppression-report", "", "Output evidence for applied advisory VEX")
+	image := flag.String("image", "", "Image whose Grype VEX inputs are prepared")
+	apply := flag.Bool("apply-grype", false, "Apply VEX to a Grype report")
+	input := flag.String("grype-json", "", "Original Grype JSON report")
+	filtered := flag.String("filtered-json", "", "Filtered Grype JSON report")
+	evidence := flag.String("suppression-report", "", "Applied Grype VEX evidence")
 	flag.Parse()
 	if *apply {
-		if *image == "" || *trivy == "" || *list == "" || *evidence == "" {
-			fmt.Fprintln(os.Stderr, "image, trivy-json, documents-list and suppression-report are required")
+		if *image == "" || *input == "" || *filtered == "" || *list == "" || *evidence == "" {
+			fmt.Fprintln(os.Stderr, "image, grype-json, filtered-json, documents-list and suppression-report are required")
 			os.Exit(2)
 		}
-		if err := grypevex.ApplyAdvisories(*image, *trivy, *grype, *list, *evidence); err != nil {
-			fmt.Fprintln(os.Stderr, "Apply advisory VEX:", err)
+		if err := grypevex.ApplyGrype(*image, *input, *filtered, *list, *evidence); err != nil {
+			fmt.Fprintln(os.Stderr, "Apply Grype VEX:", err)
 			os.Exit(1)
 		}
 		return
 	}
-	if *cache == "" || *config == "" || *output == "" || *list == "" ||
+	if *image == "" || *cache == "" || *config == "" || *output == "" || *list == "" ||
 		(*mode != "gate" && *mode != "inform") {
-		fmt.Fprintln(os.Stderr, "cache-dir, config, output-dir, documents-list and a valid mode are required")
+		fmt.Fprintln(os.Stderr, "image, cache-dir, config, output-dir, documents-list and a valid mode are required")
 		os.Exit(2)
 	}
+	var err error
 	prepared, problems := grypevex.Prepare(*cache, *config, *output)
+	if len(problems) == 0 {
+		prepared.Documents, err = grypevex.Enrich(prepared.Documents, *image, filepath.Join(filepath.Dir(*output), "suse-advisories"))
+		if err != nil {
+			problems = append(problems, err)
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(*list), 0o755); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

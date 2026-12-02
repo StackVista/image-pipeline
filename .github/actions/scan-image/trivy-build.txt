@@ -1,0 +1,3 @@
+trivy-module-sum h1:sngciHO0J0koTSzoBKyT0es/MEMqnd+/Nu08iTuTHBs=
+go-toolchain go1.27.4
+trivy-patch-sha256 35251b452392a239cf29911cb6294f3486867215995cdd63b019a3ba8aaaed72

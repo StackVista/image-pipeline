@@ -33,7 +33,7 @@ func TestCLIRejectsUnsafeDocumentWithoutReusingOldList(t *testing.T) {
 			writeCLIFile(t, stale, []byte(`{"@context":"https://openvex.dev/ns/v0.2.0","statements":[]}`))
 
 			command := exec.Command(os.Args[0], "-test.run=^TestCLIHelperProcess$", "--",
-				"--cache-dir", cache, "--config", config, "--output-dir", output,
+				"--image", "quay.io/test/image:1", "--cache-dir", cache, "--config", config, "--output-dir", output,
 				"--documents-list", list, "--mode", mode)
 			command.Env = append(os.Environ(), "GRYPE_VEX_TEST_PROCESS=1")
 			log, err := command.CombinedOutput()
@@ -71,7 +71,7 @@ func TestCLISkipsPermissiveDocumentInBothModes(t *testing.T) {
 			writeCLIFile(t, bad, []byte("{}"))
 			writeCLIFile(t, list, []byte(bad+"\n"))
 			command := exec.Command(os.Args[0], "-test.run=^TestCLIHelperProcess$", "--",
-				"--cache-dir", cache, "--config", config, "--output-dir", filepath.Join(root, "converted"),
+				"--image", "quay.io/test/image:1", "--cache-dir", cache, "--config", config, "--output-dir", filepath.Join(root, "converted"),
 				"--documents-list", list, "--mode", mode)
 			command.Env = append(os.Environ(), "GRYPE_VEX_TEST_PROCESS=1")
 			log, err := command.CombinedOutput()
@@ -96,7 +96,7 @@ func TestCLIRejectsMissingRepositoryInBothModes(t *testing.T) {
 			config := filepath.Join(root, "repository.yaml")
 			writeCLIFile(t, config, []byte("repositories:\n  - name: rancher\n    enabled: true\n    skip_invalid_documents: true\n"))
 			command := exec.Command(os.Args[0], "-test.run=^TestCLIHelperProcess$", "--",
-				"--cache-dir", filepath.Join(root, "cache"), "--config", config,
+				"--image", "quay.io/test/image:1", "--cache-dir", filepath.Join(root, "cache"), "--config", config,
 				"--output-dir", filepath.Join(root, "converted"),
 				"--documents-list", filepath.Join(root, "documents.txt"), "--mode", mode)
 			command.Env = append(os.Environ(), "GRYPE_VEX_TEST_PROCESS=1")

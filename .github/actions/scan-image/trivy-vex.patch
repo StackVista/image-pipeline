@@ -1,0 +1,415 @@
+diff --git a/pkg/sbom/io/encode.go b/pkg/sbom/io/encode.go
+index aaba4d7..ce934ee 100644
+--- a/pkg/sbom/io/encode.go
++++ b/pkg/sbom/io/encode.go
+@@ -266,8 +266,10 @@ func (e *Encoder) encodePackages(parent *core.Component, result types.Result) {
+ 	for _, pkg := range result.Packages {
+ 		c := components[pkg.Identifier.UID]
+ 
+-		// Add a relationship between the parent and the package if needed
+-		if e.belongToParent(pkg, parents, hasRoot) {
++		// Add a relationship between the parent and the package if needed.
++		// For VEX traversal, OS packages always belong to the OS component so
++		// dependency cycles cannot leave them unreachable from the root.
++		if (e.bomOpts.Parents && result.Class == types.ClassOSPkg) || e.belongToParent(pkg, parents, hasRoot) {
+ 			e.bom.AddRelationship(parent, c, core.RelationshipContains)
+ 		}
+ 
+diff --git a/pkg/vex/csaf.go b/pkg/vex/csaf.go
+index 22a0b21..9bc11ec 100644
+--- a/pkg/vex/csaf.go
++++ b/pkg/vex/csaf.go
+@@ -1,6 +1,8 @@
+ package vex
+ 
+ import (
++	"strings"
++
+ 	"github.com/gocsaf/csaf/v3/csaf"
+ 	"github.com/samber/lo"
+ 
+@@ -35,20 +37,28 @@ func (v *CSAF) Filter(result *types.Result, bom *core.BOM) {
+ 
+ func (v *CSAF) NotAffected(vuln types.DetectedVulnerability, product, subProduct *core.Component) (types.ModifiedFinding, bool) {
+ 	found, ok := lo.Find(v.advisory.Vulnerabilities, func(item *csaf.Vulnerability) bool {
+-		return item.CVE != nil && string(*item.CVE) == vuln.VulnerabilityID
++		if item == nil {
++			return false
++		}
++		if item.CVE != nil && strings.EqualFold(string(*item.CVE), vuln.VulnerabilityID) {
++			return true
++		}
++		return lo.ContainsBy(item.IDs, func(id *csaf.VulnerabilityID) bool {
++			return id != nil && id.Text != nil && strings.EqualFold(*id.Text, vuln.VulnerabilityID)
++		})
+ 	})
+ 	if !ok {
+ 		return types.ModifiedFinding{}, false
+ 	}
+ 
+-	status := v.match(found, product, subProduct)
++	status := v.match(found, product, subProduct, vuln.VulnerabilityID)
+ 	if status == "" {
+ 		return types.ModifiedFinding{}, false
+ 	}
+ 	return types.NewModifiedFinding(vuln, status, v.statement(found), v.source), true
+ }
+ 
+-func (v *CSAF) match(vuln *csaf.Vulnerability, product, subProduct *core.Component) types.FindingStatus {
++func (v *CSAF) match(vuln *csaf.Vulnerability, product, subProduct *core.Component, vulnID string) types.FindingStatus {
+ 	if product == nil || product.PkgIdentifier.PURL == nil || vuln.ProductStatus == nil {
+ 		return ""
+ 	}
+@@ -60,7 +70,7 @@ func (v *CSAF) match(vuln *csaf.Vulnerability, product, subProduct *core.Compone
+ 	for status, productRange := range productStatusMap {
+ 		for _, p := range productRange {
+ 			productID := lo.FromPtr(p)
+-			logger := v.logger.With(log.String("vulnerability-id", string(*vuln.CVE)),
++			logger := v.logger.With(log.String("vulnerability-id", vulnID),
+ 				log.String("product-id", string(productID)), log.String("status", string(status)))
+ 
+ 			// Check if the product is affected
+diff --git a/pkg/vex/openvex.go b/pkg/vex/openvex.go
+index 10b0eb8..a20c45e 100644
+--- a/pkg/vex/openvex.go
++++ b/pkg/vex/openvex.go
+@@ -86,6 +86,15 @@ func (v *OpenVEX) Matches(vuln types.DetectedVulnerability, product, subComponen
+ 	return v.vex.Matches(vuln.VulnerabilityID, product.PkgIdentifier.PURL.String(), []string{subComponentPURL})
+ }
+ 
++// statementFinder reports whether a document states anything, including "affected", about a finding.
++type statementFinder interface {
++	HasStatement(vuln types.DetectedVulnerability, product, subComponent *core.Component) bool
++}
++
++func (v *OpenVEX) HasStatement(vuln types.DetectedVulnerability, product, subComponent *core.Component) bool {
++	return len(v.Matches(vuln, product, subComponent)) > 0
++}
++
+ func findingStatus(status openvex.Status) types.FindingStatus {
+ 	switch status {
+ 	case openvex.StatusNotAffected:
+diff --git a/pkg/vex/repo.go b/pkg/vex/repo.go
+index bc3fd81..54fe181 100644
+--- a/pkg/vex/repo.go
++++ b/pkg/vex/repo.go
+@@ -108,7 +108,11 @@ func (rs *RepositorySet) NotAffected(vuln types.DetectedVulnerability, product,
+ 			return m, notAffected
+ 		}
+ 
+-		break // Stop searching for the next VEX document as this repository has higher precedence.
++		// A statement in a higher-precedence repository overrides lower ones;
++		// without one, the next repository may still describe the finding.
++		if f, ok := doc.(statementFinder); !ok || f.HasStatement(vuln, product, subComponent) {
++			break
++		}
+ 	}
+ 	return types.ModifiedFinding{}, false
+ }
+diff --git a/pkg/vex/repo_test.go b/pkg/vex/repo_test.go
+index 04de35d..ba7270b 100644
+--- a/pkg/vex/repo_test.go
++++ b/pkg/vex/repo_test.go
+@@ -65,6 +65,29 @@ repositories:
+ 			product:         bashComponent,
+ 			wantNotAffected: false,
+ 		},
++		{
++			name:     "multiple repositories - high priority has no statement for the vulnerability",
++			cacheDir: "testdata/multi-repos",
++			configContent: `
++repositories:
++  - name: unrelated
++    url: https://example.com/vex/unrelated
++    enabled: true
++  - name: default
++    url: https://example.com/vex/default
++    enabled: true
++`,
++			vuln:    vuln3,
++			product: bashComponent,
++			wantModified: types.ModifiedFinding{
++				Type:      types.FindingTypeVulnerability,
++				Finding:   vuln3,
++				Status:    types.FindingStatusNotAffected,
++				Statement: "vulnerable_code_not_in_execute_path",
++				Source:    "VEX Repository: default (https://example.com/vex/default)",
++			},
++			wantNotAffected: true,
++		},
+ 		{
+ 			name:     "no matching VEX data",
+ 			cacheDir: "testdata/single-repo",
+diff --git a/pkg/vex/testdata/csaf-ids.json b/pkg/vex/testdata/csaf-ids.json
+new file mode 100644
+index 0000000..c29724f
+--- /dev/null
++++ b/pkg/vex/testdata/csaf-ids.json
+@@ -0,0 +1,131 @@
++{
++  "document": {
++    "category": "csaf_vex",
++    "csaf_version": "2.0",
++    "publisher": {
++      "category": "vendor",
++      "name": "VMWare, Inc.",
++      "namespace": "https://tanzu.vmware.com/application-catalog"
++    },
++    "title": "ArgoCD 2.9.3-2 Amd64 Debian12 Advisory",
++    "tracking": {
++      "current_release_date": "2024-01-04T17:17:25+01:00",
++      "generator": {
++        "engine": {
++          "name": "Bitnami VEX CLI",
++          "version": "1.0.0"
++        }
++      },
++      "id": "fcf5bd33-41c3-45f9-885a-c2ee812f49c9",
++      "initial_release_date": "2024-01-04T17:17:25+01:00",
++      "revision_history": [
++        {
++          "date": "2024-01-04T17:17:25+01:00",
++          "number": "1",
++          "summary": "Initial version."
++        }
++      ],
++      "status": "final",
++      "version": "1"
++    }
++  },
++  "product_tree": {
++    "branches": [
++      {
++        "branches": [
++          {
++            "branches": [
++              {
++                "category": "product_version",
++                "name": "2.0.0",
++                "product": {
++                  "name": "go-direct1 v2.0.0",
++                  "product_id": "go-direct1-v2.0.0",
++                  "product_identification_helper": {
++                    "purl": "pkg:golang/github.com/aquasecurity/go-direct1@v2.0.0"
++                  }
++                }
++              }
++            ],
++            "category": "product_name",
++            "name": "go-direct1"
++          }
++        ],
++        "category": "vendor",
++        "name": "bar"
++      },
++      {
++        "branches": [
++          {
++            "branches": [
++              {
++                "category": "product_version",
++                "name": "v4.0.0",
++                "product": {
++                  "name": "go-transitive v4.0.0",
++                  "product_id": "go-transitive-v4.0.0",
++                  "product_identification_helper": {
++                    "purl": "pkg:golang/github.com/aquasecurity/go-transitive@v4.0.0"
++                  }
++                }
++              }
++            ],
++            "category": "product_name",
++            "name": "go-transitive"
++          }
++        ],
++        "category": "vendor",
++        "name": "foo"
++      }
++    ],
++    "relationships": [
++      {
++        "product_reference": "go-transitive-v4.0.0",
++        "category": "default_component_of",
++        "relates_to_product_reference": "go-direct1-v2.0.0",
++        "full_product_name": {
++          "product_id": "go-direct1-v2.0.0-go-transitive-v4.0.0",
++          "name": "go-direct1 uses go-transitive"
++        }
++      }
++    ]
++  },
++  "vulnerabilities": [
++    {
++      "flags": [
++        {
++          "date": "2024-01-04T17:17:25+01:00",
++          "label": "vulnerable_code_cannot_be_controlled_by_adversary",
++          "product_ids": [
++            "go-direct1-v2.0.0-go-transitive-v4.0.0"
++          ]
++        }
++      ],
++      "notes": [
++        {
++          "category": "description",
++          "text": "Users may be able to launch containers using images that are restricted by ImagePolicyWebhook when using ephemeral containers. Kubernetes clusters are only affected if the ImagePolicyWebhook admission plugin is used together with ephemeral containers.",
++          "title": "CVE description"
++        }
++      ],
++      "product_status": {
++        "known_not_affected": [
++          "go-direct1-v2.0.0-go-transitive-v4.0.0"
++        ]
++      },
++      "threats": [
++        {
++          "category": "impact",
++          "date": "2024-01-04T17:17:25+01:00",
++          "details": "vulnerable_code_not_in_execute_path"
++        }
++      ],
++      "ids": [
++        {
++          "system_name": "SUSE",
++          "text": "cve-2024-0001"
++        }
++      ]
++    }
++  ]
++}
+diff --git a/pkg/vex/testdata/multi-repos/vex/repositories/unrelated/0.1/bash-vex.json b/pkg/vex/testdata/multi-repos/vex/repositories/unrelated/0.1/bash-vex.json
+new file mode 100644
+index 0000000..9d61b18
+--- /dev/null
++++ b/pkg/vex/testdata/multi-repos/vex/repositories/unrelated/0.1/bash-vex.json
+@@ -0,0 +1,21 @@
++{
++  "@context": "https://openvex.dev/ns/v0.2.0",
++  "@id": "https://openvex.dev/docs/public/vex-5d6e2706-unrelated",
++  "author": "Example Author",
++  "role": "Document Creator",
++  "timestamp": "2023-07-01T00:00:00Z",
++  "version": 1,
++  "statements": [
++    {
++      "vulnerability": {
++        "@id": "CVE-2024-99999"
++      },
++      "products": [
++        {
++          "@id": "pkg:deb/debian/bash@5.3"
++        }
++      ],
++      "status": "affected"
++    }
++  ]
++}
+diff --git a/pkg/vex/testdata/multi-repos/vex/repositories/unrelated/0.1/index.json b/pkg/vex/testdata/multi-repos/vex/repositories/unrelated/0.1/index.json
+new file mode 100644
+index 0000000..4a746cc
+--- /dev/null
++++ b/pkg/vex/testdata/multi-repos/vex/repositories/unrelated/0.1/index.json
+@@ -0,0 +1,10 @@
++{
++  "updated_at": "2024-07-01T00:00:00Z",
++  "packages": [
++    {
++      "id": "pkg:deb/debian/bash",
++      "location": "bash-vex.json",
++      "format": "openvex"
++    }
++  ]
++}
+\ No newline at end of file
+diff --git a/pkg/vex/vex_test.go b/pkg/vex/vex_test.go
+index 31ad754..3382587 100644
+--- a/pkg/vex/vex_test.go
++++ b/pkg/vex/vex_test.go
+@@ -184,6 +184,12 @@ var (
+ 		InstalledVersion: goTransitivePackage.Version,
+ 		PkgIdentifier:    goTransitivePackage.Identifier,
+ 	}
++	vuln7 = types.DetectedVulnerability{
++		VulnerabilityID:  "CVE-2024-0002",
++		PkgName:          goTransitivePackage.Name,
++		InstalledVersion: goTransitivePackage.Version,
++		PkgIdentifier:    goTransitivePackage.Identifier,
++	}
+ 	// CVE-2024-0001 detected on go-direct1
+ 	vuln6 = types.DetectedVulnerability{
+ 		VulnerabilityID:  "CVE-2024-0001",
+@@ -522,6 +528,53 @@ func TestFilter(t *testing.T) {
+ 				}),
+ 			}),
+ 		},
++		{
++			name: "CSAF vulnerability ID matched case-insensitively, not affected",
++			args: args{
++				report: imageReport([]types.Result{
++					goSinglePathResult(types.Result{
++						Vulnerabilities: []types.DetectedVulnerability{vuln5},
++					}),
++				}),
++				opts: vex.Options{
++					Sources: []vex.Source{
++						{
++							Type:     vex.TypeFile,
++							FilePath: "testdata/csaf-ids.json",
++						},
++					},
++				},
++			},
++			want: imageReport([]types.Result{
++				goSinglePathResult(types.Result{
++					Vulnerabilities:  []types.DetectedVulnerability{},
++					ModifiedFindings: []types.ModifiedFinding{modifiedFinding(vuln5, vulnerableCodeNotInExecutePath, "testdata/csaf-ids.json")},
++				}),
++			}),
++		},
++		{
++			name: "CSAF vulnerability ID for another vulnerability, affected",
++			args: args{
++				report: imageReport([]types.Result{
++					goSinglePathResult(types.Result{
++						Vulnerabilities: []types.DetectedVulnerability{vuln7},
++					}),
++				}),
++				opts: vex.Options{
++					Sources: []vex.Source{
++						{
++							Type:     vex.TypeFile,
++							FilePath: "testdata/csaf-ids.json",
++						},
++					},
++				},
++			},
++			want: imageReport([]types.Result{
++				goSinglePathResult(types.Result{
++					Vulnerabilities: []types.DetectedVulnerability{vuln7},
++				}),
++			}),
++		},
+ 		{
+ 			name: "CSAF with relationships, affected",
+ 			args: args{
+@@ -610,7 +663,7 @@ repositories:
+ 			}),
+ 		},
+ 		{
+-			name: "infinity loop for OS packages",
++			name: "OS package dependency cycle reaches the image through the OS component",
+ 			args: args{
+ 				// - oci:debian?tag=12
+ 				//     - pkg:deb/debian/bash@5.3
+@@ -635,9 +688,8 @@ repositories:
+ 			},
+ 			want: imageReport([]types.Result{
+ 				infinityLoopOSPackagesResult(types.Result{
+-					Vulnerabilities: []types.DetectedVulnerability{
+-						vuln3,
+-					},
++					Vulnerabilities:  []types.DetectedVulnerability{},
++					ModifiedFindings: []types.ModifiedFinding{modifiedFinding(vuln3, vulnerableCodeNotInExecutePath, "testdata/openvex-oci.json")},
+ 				}),
+ 			}),
+ 		},

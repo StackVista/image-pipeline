@@ -181,10 +181,15 @@ jobs:
           if-no-files-found: warn
           path: |
             reports/scan-settings.json
+            reports/trivy-build.txt
+            reports/scanner-checksums.txt
             reports/trivy.json
             reports/grype.json
+            reports/grype-unfiltered.json
+            reports/grype-vex-applied.json
             reports/trivy-without-vex.json
             reports/grype-without-vex.json
             reports/image-pipeline.sarif
             reports/grype-vex-documents.txt
             reports/grype-vex/
+            reports/suse-advisories/

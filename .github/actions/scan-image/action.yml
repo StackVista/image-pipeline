@@ -76,10 +76,19 @@ runs:
         TRIVY_VERSION: 0.76.0
         GRYPE_VERSION: 0.118.0
       run: |
-        trivy_install_cache="${HOME}/.cache/image-pipeline/trivy/${TRIVY_VERSION}/${RUNNER_OS}-${RUNNER_ARCH}"
+        case "${RUNNER_ARCH}" in
+          X64) trivy_arch=amd64 ;;
+          ARM64) trivy_arch=arm64 ;;
+          *) echo "::error::Unsupported Trivy architecture"; exit 1 ;;
+        esac
+        trivy_binary_sha256="$(awk -v name="trivy_${TRIVY_VERSION}_linux_${trivy_arch}" \
+          '$2 == name { print $1; count++ } END { if (count != 1) exit 1 }' \
+          "${ACTION_PATH}/scanner-checksums.txt")"
+        trivy_install_cache="${HOME}/.cache/image-pipeline/trivy/${TRIVY_VERSION}/${trivy_binary_sha256}/${RUNNER_OS}-${RUNNER_ARCH}"
         grype_install_cache="${HOME}/.cache/image-pipeline/grype/${GRYPE_VERSION}/${RUNNER_OS}-${RUNNER_ARCH}"
         echo "repo_root=$(realpath "${ACTION_PATH}/../../..")" >> "$GITHUB_OUTPUT"
         echo "trivy_version=${TRIVY_VERSION}" >> "$GITHUB_OUTPUT"
+        echo "trivy_binary_sha256=${trivy_binary_sha256}" >> "$GITHUB_OUTPUT"
         echo "trivy_install_cache=${trivy_install_cache}" >> "$GITHUB_OUTPUT"
         echo "trivy_install_present=$([ -s "${trivy_install_cache}/trivy" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
         echo "grype_version=${GRYPE_VERSION}" >> "$GITHUB_OUTPUT"
@@ -107,15 +116,15 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.paths.outputs.trivy_install_cache }}/trivy
-        key: trivy-binary-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.trivy_version }}
+        key: trivy-binary-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.trivy_binary_sha256 }}
 
-    - name: Set up Trivy
+    - name: Build Trivy
       if: ${{ steps.paths.outputs.trivy_install_present != 'true' && steps.trivy-binary-cache.outputs.cache-hit != 'true' }}
-      uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
-      with:
-        version: v${{ steps.paths.outputs.trivy_version }}
-        path: ${{ runner.temp }}/image-pipeline-trivy-download
-        cache: false
+      shell: bash
+      env:
+        TRIVY_VERSION: ${{ steps.paths.outputs.trivy_version }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "${ACTION_PATH}/build-trivy.sh"
 
     - name: Verify Trivy binary
       shell: bash
@@ -123,7 +132,10 @@ runs:
         TRIVY_VERSION: ${{ steps.paths.outputs.trivy_version }}
         TRIVY_INSTALL_CACHE: ${{ steps.paths.outputs.trivy_install_cache }}
         ACTION_PATH: ${{ github.action_path }}
-      run: bash "${ACTION_PATH}/verify-trivy.sh"
+      run: |
+        bash "${ACTION_PATH}/verify-trivy.sh"
+        mkdir -p reports
+        cp "${ACTION_PATH}/trivy-build.txt" "${ACTION_PATH}/scanner-checksums.txt" reports/
 
     - name: Save Trivy binary
       if: ${{ !startsWith(github.event_name, 'pull_request') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.paths.outputs.trivy_install_present != 'true' && steps.trivy-binary-cache.outputs.cache-hit != 'true' }}
@@ -166,6 +178,7 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
         INPUT_MODE: ${{ inputs.mode }}
         INPUT_WITH_GRYPE: ${{ inputs.with-grype }}
+        INPUT_IMAGE: ${{ inputs.image }}
       run: |
         set -euo pipefail
 
@@ -183,7 +196,8 @@ runs:
         fi
 
         vex_cache="${TRIVY_CACHE_DIR:-${HOME}/.cache/trivy}/vex/repositories"
-        if ! image-pipeline-grype-vex \
+        if [ "${INPUT_WITH_GRYPE}" = "true" ] && ! image-pipeline-grype-vex \
+            --image "${INPUT_IMAGE}" \
             --cache-dir "${vex_cache}" \
             --config ~/.trivy/vex/repository.yaml \
             --output-dir reports/grype-vex \
@@ -268,6 +282,7 @@ runs:
             --severity "${INPUT_SEVERITY}" \
             --vex repo \
             --skip-vex-repo-update \
+            --show-suppressed \
             --exit-code 0 \
             "${INPUT_IMAGE}"; then
             break
@@ -294,18 +309,6 @@ runs:
       run: |
         set -euo pipefail
 
-        vex_args=()
-        while IFS= read -r doc; do
-          if [ -n "${doc}" ]; then
-            vex_args+=(--vex "${doc}")
-          fi
-        done < reports/grype-vex-documents.txt
-
-        if [ "${#vex_args[@]}" -eq 0 ]; then
-          echo "::error::No VEX documents were prepared for Grype"
-          exit 1
-        fi
-
         skip_args=()
         while IFS= read -r path; do
           path="${path#"${path%%[![:space:]]*}"}"
@@ -315,27 +318,22 @@ runs:
         done <<< "${INPUT_SKIP_FILES}"
 
         echo "::group::Grype vuln report (table)"
-        grype "${INPUT_IMAGE}" "${vex_args[@]}" "${skip_args[@]}" --by-cve --only-fixed -o table -o "json=reports/grype.json"
+        grype "${INPUT_IMAGE}" "${skip_args[@]}" --by-cve --only-fixed -o table -o "json=reports/grype-unfiltered.json"
         echo "::endgroup::"
 
-    - name: Apply advisory VEX
+    - name: Apply Grype VEX
+      if: ${{ inputs.with-grype == 'true' }}
       shell: bash
       env:
         INPUT_IMAGE: ${{ inputs.image }}
-        INPUT_WITH_GRYPE: ${{ inputs.with-grype }}
       run: |
-        set -euo pipefail
-        args=(
-          --apply-advisories
-          --image "${INPUT_IMAGE}"
-          --trivy-json reports/trivy.json
-          --documents-list reports/grype-vex-documents.txt
-          --suppression-report reports/advisory-vex.json
-        )
-        if [ "${INPUT_WITH_GRYPE}" = "true" ]; then
-          args+=(--grype-json reports/grype.json)
-        fi
-        image-pipeline-grype-vex "${args[@]}"
+        image-pipeline-grype-vex \
+          --apply-grype \
+          --image "${INPUT_IMAGE}" \
+          --grype-json reports/grype-unfiltered.json \
+          --filtered-json reports/grype.json \
+          --documents-list reports/grype-vex-documents.txt \
+          --suppression-report reports/grype-vex-applied.json
 
     - name: Evaluate
       id: evaluate

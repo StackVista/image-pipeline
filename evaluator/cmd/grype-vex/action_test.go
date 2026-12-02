@@ -1,14 +1,12 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/StackVista/image-pipeline/evaluator/internal/grypevex"
 	"gopkg.in/yaml.v3"
 )
 
@@ -55,7 +53,7 @@ func TestActionScannerCaching(t *testing.T) {
 			save.If != "${{ !startsWith(github.event_name, 'pull_request') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && "+localAbsent+" && steps."+scanner.name+"-binary-cache.outputs.cache-hit != 'true' }}" ||
 			restore.With["path"] != "${{ steps.paths.outputs."+scanner.name+"_install_cache }}"+scanner.file ||
 			save.With["path"] != restore.With["path"] ||
-			restore.With["key"] != scanner.name+"-binary-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs."+scanner.name+"_version }}" ||
+			restore.With["key"] != scannerCacheKey(scanner.name) ||
 			restore.With["restore-keys"] != "" ||
 			save.With["key"] != "${{ steps."+scanner.name+"-binary-cache.outputs.cache-primary-key }}" {
 			t.Fatalf("%s must use a version/platform key and save only verified binaries on a miss", scanner.name)
@@ -66,12 +64,11 @@ func TestActionScannerCaching(t *testing.T) {
 			t.Fatalf("%s must be verified before saving or scanning", scanner.name)
 		}
 	}
-	setup := steps["Set up Trivy"]
-	if setup.With["cache"] != "false" ||
-		setup.If != "${{ steps.paths.outputs.trivy_install_present != 'true' && steps.trivy-binary-cache.outputs.cache-hit != 'true' }}" ||
-		setup.With["version"] != "v${{ steps.paths.outputs.trivy_version }}" ||
+	setup := steps["Build Trivy"]
+	if setup.If != "${{ steps.paths.outputs.trivy_install_present != 'true' && steps.trivy-binary-cache.outputs.cache-hit != 'true' }}" ||
+		!strings.Contains(setup.Run, "build-trivy.sh") ||
 		steps["Verify Trivy binary"].Env["TRIVY_INSTALL_CACHE"] != "${{ steps.paths.outputs.trivy_install_cache }}" {
-		t.Fatal("Trivy must restore outside PATH, install only on misses, and always verify")
+		t.Fatal("Trivy must build only on misses and always verify before use")
 	}
 	if strings.Contains(steps["Trivy vuln scan"].Run, "--skip-db-update") ||
 		strings.Contains(steps["Trivy vuln scan"].Run, "--skip-java-db-update") ||
@@ -90,7 +87,19 @@ func TestActionScannerCaching(t *testing.T) {
 	for _, arch := range []string{"X64", "ARM64"} {
 		for _, present := range []bool{false, true} {
 			root := t.TempDir()
-			trivyCache := filepath.Join(root, ".cache/image-pipeline/trivy/0.76.0/Linux-"+arch)
+			checksumData, err := os.ReadFile(filepath.Join(actionPath, "scanner-checksums.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			checksum := ""
+			for _, line := range strings.Split(string(checksumData), "\n") {
+				fields := strings.Fields(line)
+				suffix := map[string]string{"X64": "amd64", "ARM64": "arm64"}[arch]
+				if len(fields) == 2 && fields[1] == "trivy_0.76.0_linux_"+suffix {
+					checksum = fields[0]
+				}
+			}
+			trivyCache := filepath.Join(root, ".cache/image-pipeline/trivy/0.76.0", checksum, "Linux-"+arch)
 			grypeCache := filepath.Join(root, ".cache/image-pipeline/grype/0.118.0/Linux-"+arch)
 			if present {
 				writeCLIFile(t, filepath.Join(trivyCache, "trivy"), []byte("binary"))
@@ -118,84 +127,6 @@ func TestActionScannerCaching(t *testing.T) {
 				}
 			}
 		}
-	}
-}
-
-func TestActionAppliesAdvisoryVEXBeforeEvaluation(t *testing.T) {
-	data, err := os.ReadFile("../../../.github/actions/scan-image/action.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var action struct {
-		Runs struct {
-			Steps []struct{ Name, Run string } `yaml:"steps"`
-		} `yaml:"runs"`
-	}
-	if err := yaml.Unmarshal(data, &action); err != nil {
-		t.Fatal(err)
-	}
-	var script string
-	indices := map[string]int{}
-	for i, step := range action.Runs.Steps {
-		indices[step.Name] = i
-		if step.Name == "Apply advisory VEX" {
-			script = step.Run
-		}
-	}
-	if script == "" || indices["Apply advisory VEX"] <= indices["Grype vuln scan"] ||
-		indices["Apply advisory VEX"] >= indices["Evaluate"] {
-		t.Fatal("advisory VEX must run after scanning and before evaluation")
-	}
-	for _, withGrype := range []string{"true", "false"} {
-		t.Run(withGrype, func(t *testing.T) {
-			root := t.TempDir()
-			tools := filepath.Join(root, "tools")
-			binary := filepath.Join(tools, "image-pipeline-grype-vex")
-			writeCLIFile(t, binary, []byte("#!/bin/bash\nexec \"$TASK_TEST_BINARY\" -test.run=^TestCLIHelperProcess$ -- \"$@\"\n"))
-			if err := os.Chmod(binary, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			for _, input := range []string{"csaf", "trivy", "grype"} {
-				data, err := os.ReadFile("../../internal/grypevex/testdata/suse-advisory." + input + ".json")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if input == "csaf" {
-					data, err = grypevex.Convert(data)
-					if err != nil {
-						t.Fatal(err)
-					}
-					input = "vex"
-				}
-				if input != "grype" || withGrype == "true" {
-					writeCLIFile(t, filepath.Join(root, "reports", input+".json"), data)
-				}
-			}
-			writeCLIFile(t, filepath.Join(root, "reports/grype-vex-documents.txt"), []byte("reports/vex.json\n"))
-			command := exec.Command("bash", "-c", script)
-			command.Dir = root
-			command.Env = append(os.Environ(), "PATH="+tools+":"+os.Getenv("PATH"),
-				"INPUT_IMAGE=quay.io/stackstate/hadoop:3.5.0-so38", "INPUT_WITH_GRYPE="+withGrype,
-				"TASK_TEST_BINARY="+os.Args[0], "GRYPE_VEX_TEST_PROCESS=1")
-			if output, err := command.CombinedOutput(); err != nil {
-				t.Fatalf("advisory VEX step failed: %v\n%s", err, output)
-			}
-			data, err := os.ReadFile(filepath.Join(root, "reports/advisory-vex.json"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			var evidence []json.RawMessage
-			if err := json.Unmarshal(data, &evidence); err != nil {
-				t.Fatal(err)
-			}
-			want := 1
-			if withGrype == "true" {
-				want = 2
-			}
-			if len(evidence) != want {
-				t.Fatalf("expected %d applied assessments, got %s", want, data)
-			}
-		})
 	}
 }
 
@@ -275,11 +206,17 @@ func TestActionVEXPreparation(t *testing.T) {
 				command.Dir = root
 				command.Env = append(os.Environ(),
 					"PATH="+tools+":"+os.Getenv("PATH"),
-					"REPO_ROOT="+root, "INPUT_MODE="+mode, "INPUT_WITH_GRYPE="+withGrype,
+					"REPO_ROOT="+root, "INPUT_MODE="+mode, "INPUT_WITH_GRYPE="+withGrype, "INPUT_IMAGE=quay.io/test/image:1",
 					"TRIVY_CACHE_DIR="+filepath.Join(root, "cache"),
 					"TASK_VEX_CONFIG="+filepath.Join(root, "config"),
 					"TASK_TEST_BINARY="+os.Args[0], "GRYPE_VEX_TEST_PROCESS=1")
 				log, err := command.CombinedOutput()
+				if withGrype == "false" && !strings.HasPrefix(scenario, "download failure") {
+					if err != nil {
+						t.Fatalf("Grype preparation ran when disabled: %v\n%s", err, log)
+					}
+					return
+				}
 				if !strings.HasPrefix(scenario, "unsupported document") {
 					exit, ok := err.(*exec.ExitError)
 					if !ok || exit.ExitCode() != 1 {
@@ -299,4 +236,12 @@ func TestActionVEXPreparation(t *testing.T) {
 			})
 		}
 	}
+}
+
+func scannerCacheKey(scanner string) string {
+	version := scanner + "_version"
+	if scanner == "trivy" {
+		version = "trivy_binary_sha256"
+	}
+	return scanner + "-binary-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs." + version + " }}"
 }

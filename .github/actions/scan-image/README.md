@@ -19,16 +19,15 @@ Input/output reference: [`action.yml`](./action.yml).
    secrets fail closed).
 4. Runs **Trivy** vuln scan with bounded retries, with `--vex repo`
    sourcing from `../../../vex/repository.yaml`.
-5. Optionally runs **Grype** with `--only-fixed` and the indexed OpenVEX
-   documents plus local conversions of indexed CSAF documents. Grype
-   omits findings without an available fix.
-6. Applies scoped SUSE advisory VEX to both reports and records the removed
-   findings in `reports/advisory-vex.json`.
-7. Runs the evaluator against the merged findings + the consumer's
+5. Optionally runs **Grype** with `--only-fixed` and applies prepared VEX
+   through an independent Grype-only check.
+   SUSE advisory CVE aliases come from SUSE CSAF advisories before scanning.
+   Grype omits findings without an available fix.
+6. Runs the evaluator against the merged findings + the consumer's
    exception files; emits SARIF.
-8. Uploads SARIF to GHAS Code Scanning (best-effort; failure does
+7. Uploads SARIF to GHAS Code Scanning (best-effort; failure does
    not mask the gate).
-9. Exits non-zero if any finding is unmanaged or has an expired
+8. Exits non-zero if any finding is unmanaged or has an expired
    exception.
 
 ## Scanner Retries
@@ -44,29 +43,29 @@ previously working scanner path instead.
 
 ## Scanner binary caches
 
-Trivy binaries and Grype release archives use cache keys based on version,
-operating system, and architecture. Keys have no time-based rotation.
-GitHub may still evict caches under its retention and storage policies.
-The action reuses downloads already present in the job.
+Trivy cache keys include the verified binary SHA-256, operating system and
+architecture. Grype archive keys include its version and platform. Keys have
+no time-based rotation. Every use verifies the binary or archive against
+`scanner-checksums.txt` from the pinned action before exposing it on `PATH`.
+Cached checksum files are not trusted. Grype also checks the installed version.
 
-Every use verifies the Trivy binary or Grype archive against
-`scanner-checksums.txt` from the pinned action revision before execution.
-Cached checksum files are not trusted. Trivy restores stay outside `PATH`;
-only a verified binary is copied into the scan's executable directory.
-Grype also checks the installed version. A checksum failure stops the action.
-Cache misses retain the existing download sources.
+On a Trivy cache miss, `build-trivy.sh` builds the patched source using the
+module sum, Go toolchain and patch hash in `trivy-build.txt`. It uses fresh
+private module/build caches and the Go checksum database, then verifies the
+resulting binary hash before execution. A cold build takes several minutes.
+Grype cache misses download its verified upstream archive.
 
-Update `scanner-checksums.txt` when changing either scanner version.
-Trivy entries hash binaries extracted from archives verified against the
-upstream release checksums. Grype entries use the upstream archive checksums.
-Both Linux architectures must have entries.
-Updatecli uses `scripts/update-scanner-pins.py` to update versions and checksums
-together in a reviewed PR. Failed downloads or verification leave both files unchanged.
+Updatecli uses `scripts/update-scanner-pins.py` to update scanner versions and
+checksums together. Trivy updates test the patched source and rebuild both
+architectures; patch or
+toolchain changes also require new pins. `--check-trivy-build` verifies that the
+current build reproduces, and CI runs this check. Failed builds or downloads
+leave the pin files unchanged.
 
 GitHub scopes caches to each consumer repository. Only default-branch runs
 outside pull-request events save binary caches. PRs restore accessible caches
 without creating or updating them. If the default branch has not populated a
-version's cache, PRs download binaries from the existing sources.
+version's cache, PRs build Trivy or download Grype on cache misses.
 Only scanner binaries are cached through GitHub Actions. Vulnerability and
 Java databases retain the scanners' normal download, update, and validation
 behavior. Grype application update checks remain disabled because its version
@@ -94,20 +93,38 @@ assessments without remediation. Supported mappings retain PURL scopes,
 all vulnerability identifiers, group-scoped justifications and impacts, and affected
 remediation text with its latest date.
 
-Trivy's CSAF reader matches only `cve`, so advisory assessments stored in `ids`
-need a compatibility pass after scanning. It matches the prepared OpenVEX against
-the report's image digest and package PURL, keeping repository, version and
-qualifier constraints. Docker Hub repository aliases normalize to `index.docker.io`.
-The first matching document takes precedence; the latest
-matching statement must be `not_affected` or `fixed`.
+The pinned Trivy source build carries Rancher's CSAF identifier matching fix.
+Trivy matches both `cve` and `ids[].text` inside the original CSAF documents,
+case-insensitively. It also preserves image reachability for OS packages in
+dependency cycles and continues to Rancher when the higher-priority OpenVEX
+hub has no statement for that finding. It writes native suppression evidence with
+`--show-suppressed` in `reports/trivy.json`.
 
-For Grype, the pass maps suppressed SUSE advisories to CVEs only through explicit
-SUSE CVE-page references in Trivy's `suse-cvrf` findings. It requires the same RPM
-name, installed version, architecture and SLES distro. This accommodates Trivy's
-`suse` and Grype's `sles` RPM namespaces. An explicit affected or investigating
-CVE statement keeps the Grype finding. Every removal retains the original
-finding, advisory ID, matched document and status in `reports/advisory-vex.json`.
-This pass also runs when Grype is disabled.
+Grype preparation fetches the relevant SUSE CSAF security advisories from
+`ftp.suse.com`, verifies the published SHA-256 and advisory identity, and adds
+the structured CVE identifiers as aliases to the existing OpenVEX statements.
+The statement keeps its status, timestamp, image scope and package constraints.
+`reports/suse-advisories/` retains the original advisories, their URLs and hashes,
+and the enriched VEX inputs. Missing or invalid mappings fail preparation.
+
+Grype runs without native VEX because its pinned matcher can select an older
+assessment over a newer one. An independent pass reads only Grype's JSON and
+the prepared VEX. It enforces the image and package PURLs, including versions,
+qualifiers and subpaths, and treats the SUSE `suse` and Grype `sles` RPM namespace
+spellings as equivalent. Docker Hub repository spellings normalize to
+`index.docker.io`. Explicit package-wide and image-wide assessments retain
+their published scope.
+
+The latest matching assessment across the prepared documents wins. At equal
+timestamps, a non-suppressing assessment wins. Package products with required
+subcomponents need relationships absent from Grype's report, so matching
+findings stay visible and the evidence counts these unsupported scopes.
+
+`reports/grype-unfiltered.json` retains Grype's original report. The pass writes
+`reports/grype.json` for evaluation and `reports/grype-vex-applied.json` with
+every removed finding and its VEX statement/source. Trivy's report stays as
+written by Trivy. Grype never reads Trivy's findings. When Grype is disabled,
+its preparation, advisory downloads and filtering are skipped.
 
 Conversion omits CVSS rescoring, assessment dates,
 revision history, and other metadata. See the

@@ -21,7 +21,7 @@ class TrivyVerification(unittest.TestCase):
                 tools.mkdir()
                 cache = root / "cache with spaces"
                 cache.mkdir()
-                downloaded = root / "image-pipeline-trivy-download/trivy-bin"
+                downloaded = root / "image-pipeline-trivy-build"
                 downloaded.mkdir(parents=True)
                 binary = b'#!/bin/sh\ntouch "$TASK_ROOT/executed"\n'
                 digest = hashlib.sha256(binary).hexdigest()
