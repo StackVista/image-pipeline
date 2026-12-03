@@ -1,10 +1,7 @@
 """Keep automated scanner version changes consistent with trusted checksums."""
 
-import hashlib
 import importlib.util
-import io
 from pathlib import Path
-import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -14,93 +11,100 @@ spec = importlib.util.spec_from_file_location("update_scanner_pins", SCRIPT)
 updater = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(updater)
 
+ACTION = ("        TRIVY_VERSION: 0.76.0\n"
+          "        TRIVY_RELEASE: v1.0.2\n"
+          "        GRYPE_VERSION: 0.118.0\n"
+          "        TRIVY_VERSION: ${{ steps.paths.outputs.trivy_version }}\n"
+          "        GRYPE_VERSION: ${{ steps.paths.outputs.grype_version }}\n")
+PINS = (f'{"1"*64}  trivy_0.76.0_linux_amd64\n'
+        f'{"2"*64}  trivy_0.76.0_linux_arm64\n'
+        f'{"3"*64}  grype_0.118.0_linux_amd64.tar.gz\n'
+        f'{"4"*64}  grype_0.118.0_linux_arm64.tar.gz\n')
+GRYPE_CHECKSUMS = (f'{"a"*64}  grype_0.119.0_linux_amd64.tar.gz\n'
+                   f'{"b"*64}  grype_0.119.0_linux_arm64.tar.gz\n')
+
 
 class ScannerPinUpdates(unittest.TestCase):
-    def test_updates_and_failures(self):
-        for case in ("both", "trivy only", "grype only", "unchanged",
-                     "bad archive", "missing checksum", "duplicate checksum",
-                     "malformed checksum", "missing binary", "invalid version",
-                     "missing declaration", "late download failure"):
-            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                action = root / "action.yml"
-                original = ("        TRIVY_VERSION: 0.76.0\n"
-                            "        GRYPE_VERSION: 0.118.0\n"
-                            "        GRYPE_VERSION: ${{ steps.paths.outputs.grype_version }}\n")
-                if case == "missing declaration":
-                    original = original.replace("        TRIVY_VERSION: 0.76.0\n", "")
-                action.write_text(original)
-                manifest = root / "scanner-checksums.txt"
-                old_pins = (
-                    f'{"1"*64}  trivy_0.76.0_linux_amd64\n'
-                    f'{"2"*64}  trivy_0.76.0_linux_arm64\n'
-                    f'{"3"*64}  grype_0.118.0_linux_amd64.tar.gz\n'
-                    f'{"4"*64}  grype_0.118.0_linux_arm64.tar.gz\n'
-                )
-                manifest.write_text(old_pins)
-                downloads = {}
-                expected = {}
-                records = []
-                for arch, label in (("amd64", "64bit"), ("arm64", "ARM64")):
-                    binary = f"trivy {arch}".encode()
-                    stream = io.BytesIO()
-                    with tarfile.open(fileobj=stream, mode="w:gz") as tar:
-                        entry = tarfile.TarInfo("other" if case == "missing binary" else "trivy")
-                        entry.size = len(binary)
-                        tar.addfile(entry, io.BytesIO(binary))
-                    blob = stream.getvalue()
-                    archive = f"trivy_0.77.0_Linux-{label}.tar.gz"
-                    records.append(f"{hashlib.sha256(blob).hexdigest()}  {archive}\n")
-                    downloads[f"https://github.com/aquasecurity/trivy/releases/download/v0.77.0/{archive}"] = (
-                        b"bad" if case == "bad archive" else blob)
-                    expected[f"trivy_0.77.0_linux_{arch}"] = hashlib.sha256(binary).hexdigest()
-                checksums = "".join(records)
-                if case == "missing checksum":
-                    checksums = records[0]
-                elif case == "duplicate checksum":
-                    checksums += records[0]
-                elif case == "malformed checksum":
-                    checksums = checksums.replace(records[0].split()[0], "invalid")
-                downloads["https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_checksums.txt"] = checksums.encode()
-                grype_checksums = ""
-                for arch, digit in (("amd64", "a"), ("arm64", "b")):
-                    name = f"grype_0.119.0_linux_{arch}.tar.gz"
-                    expected[name] = digit * 64
-                    grype_checksums += f"{digit*64}  {name}\n"
-                downloads["https://github.com/anchore/grype/releases/download/v0.119.0/grype_0.119.0_checksums.txt"] = grype_checksums.encode()
+    def run_update(self, root, *args, build_error=None, grype_checksums=GRYPE_CHECKSUMS, **kwargs):
+        built = []
 
-                def download(url):
-                    if case == "late download failure" and "/anchore/" in url:
-                        raise OSError("download failed")
-                    return downloads[url]
+        def build(version):
+            built.append(((root / "action.yml").read_text(), (root / "go-toolchain").read_text()))
+            if build_error:
+                raise build_error
+            return {f"trivy_{version}_linux_{arch}": digit * 64 for arch, digit in (("amd64", "c"), ("arm64", "d"))}
 
-                trivy = "v0.76.0" if case in ("unchanged", "grype only") else "v0.77.0"
-                grype = "0.118.0" if case in ("unchanged", "trivy only") else "0.119.0"
-                if case == "invalid version":
-                    trivy = "v0.77.0; echo unsafe"
-                success = case in ("both", "trivy only", "grype only", "unchanged")
-                with patch.object(updater, "ACTION_DIR", root), patch.object(updater, "download", side_effect=download) as fetch:
-                    if success:
-                        updater.update_scanners(trivy, grype)
-                    else:
-                        with self.assertRaises((ValueError, KeyError, OSError)):
-                            updater.update_scanners(trivy, grype)
-                    if case == "unchanged":
-                        fetch.assert_not_called()
-                if not success or case == "unchanged":
-                    self.assertEqual(action.read_text(), original)
-                    self.assertEqual(manifest.read_text(), old_pins)
-                    continue
-                self.assertIn("        TRIVY_VERSION: " + trivy.removeprefix("v") + "\n", action.read_text())
-                self.assertIn("        GRYPE_VERSION: " + grype + "\n", action.read_text())
-                self.assertIn("        GRYPE_VERSION: ${{ steps.paths.outputs.grype_version }}", action.read_text())
-                pins = dict(line.split()[::-1] for line in manifest.read_text().splitlines())
-                self.assertEqual(len(pins), 4)
-                for name, digest in expected.items():
-                    if (name.startswith("trivy_") and case == "grype only" or
-                            name.startswith("grype_") and case == "trivy only"):
-                        continue
-                    self.assertEqual(pins[name], digest)
+        with patch.object(updater, "ACTION_DIR", root), patch.object(updater, "TRIVY_DIR", root), \
+                patch.object(updater, "build_trivy", side_effect=build), \
+                patch.object(updater, "next_release", return_value="v1.0.7"), \
+                patch.object(updater, "download", return_value=grype_checksums.encode()):
+            updater.update_scanners(*args, **kwargs)
+        return built
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+        (self.root / "action.yml").write_text(ACTION)
+        (self.root / "scanner-checksums.txt").write_text(PINS)
+        (self.root / "go-toolchain").write_text("go1.27.4\n")
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def pins(self):
+        return dict(line.split()[::-1] for line in (self.root / "scanner-checksums.txt").read_text().splitlines())
+
+    def assert_unchanged(self):
+        self.assertEqual((self.root / "action.yml").read_text(), ACTION)
+        self.assertEqual((self.root / "scanner-checksums.txt").read_text(), PINS)
+        self.assertEqual((self.root / "go-toolchain").read_text(), "go1.27.4\n")
+
+    def test_unchanged(self):
+        self.assertEqual(self.run_update(self.root, "v0.76.0", "0.118.0"), [])
+        self.assert_unchanged()
+
+    def test_trivy_bump_rebuilds_with_new_inputs_and_next_release(self):
+        built = self.run_update(self.root, "v0.77.0", "0.118.0", go_toolchain="go1.27.5")
+        self.assertEqual(len(built), 1)
+        self.assertIn("        TRIVY_VERSION: 0.77.0\n", built[0][0])
+        self.assertEqual(built[0][1], "go1.27.5\n")
+        self.assertIn("        TRIVY_RELEASE: v1.0.7\n", (self.root / "action.yml").read_text())
+        pins = self.pins()
+        self.assertEqual(pins["trivy_0.77.0_linux_amd64"], "c" * 64)
+        self.assertNotIn("trivy_0.76.0_linux_amd64", pins)
+        self.assertEqual(pins["grype_0.118.0_linux_amd64.tar.gz"], "3" * 64)
+
+    def test_toolchain_or_patch_change_rebuilds(self):
+        self.assertEqual(len(self.run_update(self.root, "v0.76.0", "0.118.0", go_toolchain="go1.27.5")), 1)
+        (self.root / "action.yml").write_text(ACTION)
+        (self.root / "go-toolchain").write_text("go1.27.4\n")
+        self.assertEqual(len(self.run_update(self.root, "v0.76.0", "0.118.0", trivy_release="v2.0.0",
+                                             rebuild_trivy=True)), 1)
+        self.assertIn("        TRIVY_RELEASE: v2.0.0\n", (self.root / "action.yml").read_text())
+
+    def test_grype_bump_keeps_trivy(self):
+        self.assertEqual(self.run_update(self.root, "v0.76.0", "0.119.0"), [])
+        pins = self.pins()
+        self.assertEqual(pins["grype_0.119.0_linux_arm64.tar.gz"], "b" * 64)
+        self.assertEqual(pins["trivy_0.76.0_linux_amd64"], "1" * 64)
+        self.assertIn("        TRIVY_RELEASE: v1.0.2\n", (self.root / "action.yml").read_text())
+
+    def test_dry_run_skips_the_trivy_build(self):
+        self.assertEqual(self.run_update(self.root, "v0.77.0", "0.118.0", dry_run=True), [])
+        self.assert_unchanged()
+
+    def test_failures_leave_files_unchanged(self):
+        for args, kwargs in (
+            (("v0.77.0", "0.119.0"), {"build_error": OSError("build failed")}),
+            (("v0.77.0", "0.119.0"), {"grype_checksums": ""}),
+            (("v0.77.0; echo unsafe", "0.118.0"), {}),
+            (("v0.77.0", "0.118.0"), {"go_toolchain": "latest"}),
+            (("v0.77.0", "0.118.0"), {"trivy_release": "next"}),
+        ):
+            with self.subTest(args=args, kwargs=kwargs):
+                with self.assertRaises((ValueError, OSError)):
+                    self.run_update(self.root, *args, **kwargs)
+                self.assert_unchanged()
 
 
 if __name__ == "__main__":

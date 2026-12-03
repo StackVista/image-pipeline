@@ -3,13 +3,17 @@
 
 import argparse
 import hashlib
-import io
+import os
 from pathlib import Path
 import re
-import tarfile
+import subprocess
+import tempfile
 import urllib.request
 
-ACTION_DIR = Path(__file__).resolve().parents[1] / ".github/actions/scan-image"
+ROOT = Path(__file__).resolve().parents[1]
+ACTION_DIR = ROOT / ".github/actions/scan-image"
+TRIVY_DIR = ROOT / "trivy"
+RELEASES = "https://github.com/StackVista/image-pipeline.git"
 
 
 def download(url):
@@ -17,62 +21,106 @@ def download(url):
         return response.read()
 
 
-def update_scanners(trivy_version, grype_version):
+def build_trivy(version):
+    """Builds the patched Trivy and returns its pins; build.sh reads the pins already written."""
+    with tempfile.TemporaryDirectory() as output:
+        subprocess.run([str(TRIVY_DIR / "build.sh"), output], check=True)
+        return {f"trivy_{version}_linux_{arch}":
+                hashlib.sha256((Path(output) / f"trivy_{version}_linux_{arch}").read_bytes()).hexdigest()
+                for arch in ("amd64", "arm64")}
+
+
+def next_release():
+    tags = subprocess.run(["git", "ls-remote", "--tags", "--refs", RELEASES, "v*"],
+                          check=True, capture_output=True, text=True).stdout
+    versions = [tuple(map(int, m.groups())) for m in
+                re.finditer(r"refs/tags/v(\d+)\.(\d+)\.(\d+)$", tags, re.MULTILINE)]
+    if not versions:
+        raise ValueError("No image-pipeline releases found")
+    major, minor, patch = max(versions)
+    return f"v{major}.{minor}.{patch + 1}"
+
+
+def declaration(action, name, value_pattern):
+    pattern = rf"^        {name}: ({value_pattern})$"
+    matches = re.findall(pattern, action, re.MULTILINE)
+    if len(matches) != 1:
+        raise ValueError(f"Expected one {name} declaration")
+    return pattern, matches[0]
+
+
+def update_scanners(trivy_version, grype_version, go_toolchain=None, trivy_release=None,
+                    rebuild_trivy=False, dry_run=False):
     action_path = ACTION_DIR / "action.yml"
     checksum_path = ACTION_DIR / "scanner-checksums.txt"
-    action = action_path.read_text()
-    pins = dict(line.split()[::-1] for line in checksum_path.read_text().splitlines())
-    changed = False
-    for scanner, requested, owner in (
-        ("trivy", trivy_version, "aquasecurity"),
-        ("grype", grype_version, "anchore"),
-    ):
+    toolchain_path = TRIVY_DIR / "go-toolchain"
+    original = {path: path.read_text() for path in (action_path, checksum_path, toolchain_path)}
+    action = original[action_path]
+    pins = dict(line.split()[::-1] for line in original[checksum_path].splitlines())
+
+    versions = {}
+    for scanner, requested in (("trivy", trivy_version), ("grype", grype_version)):
         version = requested.removeprefix("v")
         if not re.fullmatch(r"0\.\d+\.\d+", version):
             raise ValueError(f"Invalid {scanner} version: {requested}")
-        pattern = rf"^        {scanner.upper()}_VERSION: (0\.\d+\.\d+)$"
-        matches = re.findall(pattern, action, re.MULTILINE)
-        if len(matches) != 1:
-            raise ValueError(f"Expected one {scanner} version declaration")
-        if matches[0] == version:
-            continue
-        release = f"https://github.com/{owner}/{scanner}/releases/download/v{version}"
-        checksums = download(f"{release}/{scanner}_{version}_checksums.txt").decode().splitlines()
+        versions[scanner] = version
+    if go_toolchain is not None and not re.fullmatch(r"go1\.\d+\.\d+", go_toolchain):
+        raise ValueError(f"Invalid Go toolchain: {go_toolchain}")
+    if trivy_release is not None and not re.fullmatch(r"v\d+\.\d+\.\d+", trivy_release):
+        raise ValueError(f"Invalid Trivy release: {trivy_release}")
+
+    grype_pattern, current_grype = declaration(action, "GRYPE_VERSION", r"0\.\d+\.\d+")
+    if current_grype != versions["grype"]:
+        version = versions["grype"]
+        release = f"https://github.com/anchore/grype/releases/download/v{version}"
+        checksums = download(f"{release}/grype_{version}_checksums.txt").decode().splitlines()
         new_pins = {}
-        for arch, trivy_arch in (("amd64", "64bit"), ("arm64", "ARM64")):
-            archive = (f"trivy_{version}_Linux-{trivy_arch}.tar.gz" if scanner == "trivy"
-                       else f"grype_{version}_linux_{arch}.tar.gz")
+        for arch in ("amd64", "arm64"):
+            archive = f"grype_{version}_linux_{arch}.tar.gz"
             records = [line.split() for line in checksums
                        if len(line.split()) == 2 and line.split()[1] == archive]
             if len(records) != 1 or not re.fullmatch(r"[a-f0-9]{64}", records[0][0]):
                 raise ValueError(f"Expected one valid upstream checksum for {archive}")
-            checksum = records[0][0]
-            if scanner == "trivy":
-                data = download(f"{release}/{archive}")
-                if hashlib.sha256(data).hexdigest() != checksum:
-                    raise ValueError(f"Checksum mismatch for {archive}")
-                with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
-                    member = tar.getmember("trivy")
-                    if not member.isfile():
-                        raise ValueError(f"Missing regular Trivy binary in {archive}")
-                    checksum = hashlib.sha256(tar.extractfile(member).read()).hexdigest()
-                new_pins[f"trivy_{version}_linux_{arch}"] = checksum
-            else:
-                new_pins[archive] = checksum
-        pins = {name: digest for name, digest in pins.items()
-                if not name.startswith(scanner + "_")}
+            new_pins[archive] = records[0][0]
+        pins = {name: digest for name, digest in pins.items() if not name.startswith("grype_")}
         pins.update(new_pins)
-        action = re.sub(pattern, f"        {scanner.upper()}_VERSION: {version}",
+        action = re.sub(grype_pattern, f"        GRYPE_VERSION: {version}", action, flags=re.MULTILINE)
+
+    trivy_pattern, current_trivy = declaration(action, "TRIVY_VERSION", r"0\.\d+\.\d+")
+    release_pattern, _ = declaration(action, "TRIVY_RELEASE", r"v\d+\.\d+\.\d+")
+    toolchain = go_toolchain or original[toolchain_path].strip()
+    trivy_changed = (rebuild_trivy or current_trivy != versions["trivy"]
+                     or toolchain != original[toolchain_path].strip())
+    if trivy_changed and dry_run:
+        print(f"Would rebuild patched Trivy {versions['trivy']} with {toolchain}")
+        trivy_changed = False
+    if trivy_changed:
+        action = re.sub(trivy_pattern, f"        TRIVY_VERSION: {versions['trivy']}", action, flags=re.MULTILINE)
+        action = re.sub(release_pattern, f"        TRIVY_RELEASE: {trivy_release or next_release()}",
                         action, flags=re.MULTILINE)
-        changed = True
-    if changed:
-        checksum_path.write_text("".join(f"{digest}  {name}\n" for name, digest in pins.items()))
+
+    if action == original[action_path] and not trivy_changed:
+        return
+    try:
         action_path.write_text(action)
+        toolchain_path.write_text(toolchain + "\n")
+        if trivy_changed:
+            pins = {name: digest for name, digest in pins.items() if not name.startswith("trivy_")}
+            pins.update(build_trivy(versions["trivy"]))
+        checksum_path.write_text("".join(f"{digest}  {name}\n" for name, digest in pins.items()))
+    except BaseException:
+        for path, content in original.items():
+            path.write_text(content)
+        raise
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trivy_version")
     parser.add_argument("grype_version")
+    parser.add_argument("--go-toolchain", help="Go toolchain for the patched Trivy build, e.g. go1.27.4")
+    parser.add_argument("--trivy-release", help="Release that will publish the Trivy build (default: next patch)")
+    parser.add_argument("--rebuild-trivy", action="store_true", help="Rebuild after changing trivy/patches")
     args = parser.parse_args()
-    update_scanners(args.trivy_version, args.grype_version)
+    update_scanners(args.trivy_version, args.grype_version, args.go_toolchain, args.trivy_release,
+                    args.rebuild_trivy, os.environ.get("DRY_RUN") == "true")
