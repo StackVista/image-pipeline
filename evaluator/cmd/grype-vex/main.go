@@ -16,13 +16,18 @@ func main() {
 	output := flag.String("output-dir", "", "Directory for locally converted VEX documents")
 	list := flag.String("documents-list", "", "Output file listing Grype VEX document paths")
 	mode := flag.String("mode", "gate", "gate or inform")
+	image := flag.String("image", "", "Scanned image; enables SUSE advisory resolution for its documents")
 	flag.Parse()
 	if *cache == "" || *config == "" || *output == "" || *list == "" ||
 		(*mode != "gate" && *mode != "inform") {
 		fmt.Fprintln(os.Stderr, "cache-dir, config, output-dir, documents-list and a valid mode are required")
 		os.Exit(2)
 	}
-	prepared, problems := grypevex.Prepare(*cache, *config, *output)
+	var lookupWarnings []error
+	aliases := grypevex.SUSEAdvisories(grypevex.NewSUSEClient(), "https://ftp.suse.com/pub/projects/security/csaf/",
+		func(err error) { lookupWarnings = append(lookupWarnings, err) })
+	prepared, problems := grypevex.PrepareForImage(*cache, *config, *output, *image, aliases)
+	prepared.Warnings = append(prepared.Warnings, lookupWarnings...)
 	if err := os.MkdirAll(filepath.Dir(*list), 0o755); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

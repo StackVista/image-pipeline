@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/anchore/packageurl-go"
 	"gopkg.in/yaml.v3"
 )
 
@@ -21,6 +22,7 @@ type repositoryConfig struct {
 
 type index struct {
 	Packages []struct {
+		ID       string `json:"id"`
 		Format   string `json:"format"`
 		Location string `json:"location"`
 	} `json:"packages"`
@@ -34,7 +36,14 @@ type Prepared struct {
 }
 
 func Prepare(cacheDir, configPath, outputDir string) (Prepared, []error) {
+	return PrepareForImage(cacheDir, configPath, outputDir, "", nil)
+}
+
+// PrepareForImage resolves advisory aliases only in documents indexed for the scanned image's name,
+// which bounds the number of advisory lookups per scan.
+func PrepareForImage(cacheDir, configPath, outputDir, image string, aliases AdvisoryAliases) (Prepared, []error) {
 	var result Prepared
+	name := imageName(image)
 	var problems []error
 	configData, err := os.ReadFile(configPath)
 	if err != nil {
@@ -114,7 +123,11 @@ func Prepare(cacheDir, configPath, outputDir string) (Prepared, []error) {
 				}
 				result.OpenVEX++
 			case "csaf":
-				converted, err := Convert(data)
+				var resolve AdvisoryAliases
+				if name != "" && indexedName(entry.ID) == name {
+					resolve = aliases
+				}
+				converted, err := ConvertWithAdvisories(data, resolve)
 				if err != nil {
 					rejected(fmt.Errorf("%s: %w", path, err))
 					continue
@@ -168,4 +181,19 @@ func documentPath(root, location string) (string, error) {
 		return "", fmt.Errorf("VEX document location escapes repository: %q", location)
 	}
 	return filepath.Abs(realPath)
+}
+
+func imageName(ref string) string {
+	ref, _, _ = strings.Cut(ref, "@")
+	ref = ref[strings.LastIndex(ref, "/")+1:]
+	ref, _, _ = strings.Cut(ref, ":")
+	return ref
+}
+
+func indexedName(id string) string {
+	p, err := packageurl.FromString(id)
+	if err != nil || p.Type != packageurl.TypeOCI {
+		return ""
+	}
+	return p.Name
 }

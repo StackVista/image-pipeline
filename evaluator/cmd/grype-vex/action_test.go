@@ -195,7 +195,7 @@ func TestActionVEXPreparation(t *testing.T) {
 				command.Dir = root
 				command.Env = append(os.Environ(),
 					"PATH="+tools+":"+os.Getenv("PATH"),
-					"REPO_ROOT="+root, "INPUT_MODE="+mode, "INPUT_WITH_GRYPE="+withGrype,
+					"REPO_ROOT="+root, "INPUT_MODE="+mode, "INPUT_WITH_GRYPE="+withGrype, "INPUT_IMAGE=quay.io/test/image:1",
 					"TRIVY_CACHE_DIR="+filepath.Join(root, "cache"),
 					"TASK_VEX_CONFIG="+filepath.Join(root, "config"),
 					"TASK_TEST_BINARY="+os.Args[0], "GRYPE_VEX_TEST_PROCESS=1")

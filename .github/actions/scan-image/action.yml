@@ -166,6 +166,7 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
         INPUT_MODE: ${{ inputs.mode }}
         INPUT_WITH_GRYPE: ${{ inputs.with-grype }}
+        INPUT_IMAGE: ${{ inputs.image }}
       run: |
         set -euo pipefail
 
@@ -185,6 +186,7 @@ runs:
         vex_cache="${TRIVY_CACHE_DIR:-${HOME}/.cache/trivy}/vex/repositories"
         if [ "${INPUT_WITH_GRYPE}" = "true" ]; then
           if ! image-pipeline-grype-vex \
+            --image "${INPUT_IMAGE}" \
             --cache-dir "${vex_cache}" \
             --config ~/.trivy/vex/repository.yaml \
             --output-dir reports/grype-vex \
