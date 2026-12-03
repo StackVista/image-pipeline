@@ -1,5 +1,6 @@
 """Reject untrusted cached or downloaded binaries before exposing an executable path."""
 
+import gzip
 import hashlib
 import os
 from pathlib import Path
@@ -34,8 +35,8 @@ class TrivyInstallation(unittest.TestCase):
                     checksums = checksums.replace(digest, "invalid")
                 (root / "scanner-checksums.txt").write_text(checksums)
                 served = root / "served"
-                served.write_bytes(b'#!/bin/sh\ntouch "$TASK_ROOT/poisoned"\n'
-                                   if case == "tampered download" else binary)
+                served.write_bytes(gzip.compress(b'#!/bin/sh\ntouch "$TASK_ROOT/poisoned"\n'
+                                                 if case == "tampered download" else binary))
                 (tools / "curl").write_text(
                     '#!/bin/sh\nfor a; do case "$prev" in --output) out="$a";; esac; prev="$a"; done\n'
                     'echo "$@" >> "$TASK_ROOT/curl.log"\n'
@@ -73,7 +74,7 @@ class TrivyInstallation(unittest.TestCase):
                 self.assertEqual(output.exists(), success)
                 log = root / "curl.log"
                 if case in ("amd64", "arm64"):
-                    self.assertIn(RELEASE_URL + arch, log.read_text())
+                    self.assertIn(RELEASE_URL + arch + ".gz", log.read_text())
                 if "cache" in case:
                     self.assertFalse(log.exists(), "cached binary must not be downloaded again")
                 if success:

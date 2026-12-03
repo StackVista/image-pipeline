@@ -17,8 +17,10 @@ if [ ! -s "${binary}" ]; then
   binary="${download_dir}/trivy"
   curl --fail --silent --show-error --location \
     --retry 3 --retry-all-errors --connect-timeout 10 --max-time 180 \
-    "https://github.com/StackVista/image-pipeline/releases/download/${TRIVY_RELEASE}/${asset}" \
-    --output "${binary}"
+    "https://github.com/StackVista/image-pipeline/releases/download/${TRIVY_RELEASE}/${asset}.gz" \
+    --output "${binary}.gz"
+  # Bounded so a malformed archive cannot fill the disk before the checksum check.
+  gzip -dc "${binary}.gz" | head -c 536870912 > "${binary}"
 fi
 printf '%s  %s\n' "${checksum}" "${binary}" | sha256sum --check --strict
 verified_dir="$(mktemp -d "${RUNNER_TEMP}/trivy-verified.XXXXXX")"

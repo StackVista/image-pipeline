@@ -19,9 +19,10 @@ statements, which StackVista's hub uses.
 `build.sh` builds linux/amd64 and linux/arm64 binaries reproducibly from the
 `TRIVY_VERSION` in `scan-image/action.yml` and the toolchain in `go-toolchain`.
 Their hashes are pinned in `scan-image/scanner-checksums.txt`. Action CI and the
-release workflow rebuild and compare against those pins. Releases attach the
-binaries, and `scan-image` downloads them from the release named by
-`TRIVY_RELEASE`.
+release workflow rebuild, run Trivy's VEX tests plus `patches_test.go`, and
+compare against those pins. The release build runs in a read-only job. Releases
+attach gzip-compressed binaries, which `scan-image` downloads from the release
+named by `TRIVY_RELEASE` and verifies after decompression.
 
 After changing a patch, the version or the toolchain, run
 `python3 scripts/update-scanner-pins.py --rebuild-trivy <trivy> <grype>` to
