@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const suseCSAFBase = "https://ftp.suse.com/pub/projects/security/csaf/"
+const SUSECSAFBase = "https://ftp.suse.com/pub/projects/security/csaf/"
 
 var (
 	suseAdvisoryID = regexp.MustCompile(`^SUSE-SU-([0-9]{4}):[0-9]+-[0-9]+$`)
@@ -25,7 +25,11 @@ func SUSEAdvisories(client *http.Client, base string, warn func(error)) Advisory
 		if cves, done := cache[id]; done {
 			return cves
 		}
-		cves, err := fetchSUSEAdvisory(client, base, id)
+		cves, transient, err := fetchSUSEAdvisory(client, base, id)
+		if transient {
+			time.Sleep(2 * time.Second)
+			cves, _, err = fetchSUSEAdvisory(client, base, id)
+		}
 		if err != nil {
 			warn(fmt.Errorf("SUSE advisory %s not resolved: %w", id, err))
 		}
@@ -35,22 +39,30 @@ func SUSEAdvisories(client *http.Client, base string, warn func(error)) Advisory
 }
 
 func NewSUSEClient() *http.Client {
-	return &http.Client{Timeout: 30 * time.Second}
+	return &http.Client{
+		Timeout: 30 * time.Second,
+		CheckRedirect: func(request *http.Request, via []*http.Request) error {
+			if request.URL.Scheme != "https" || request.URL.Host != via[0].URL.Host || len(via) >= 5 {
+				return fmt.Errorf("refusing redirect to %s", request.URL.Redacted())
+			}
+			return nil
+		},
+	}
 }
 
-func fetchSUSEAdvisory(client *http.Client, base, id string) ([]string, error) {
+func fetchSUSEAdvisory(client *http.Client, base, id string) (cves []string, transient bool, err error) {
 	match := suseAdvisoryID.FindStringSubmatch(id)
 	if match == nil {
-		return nil, fmt.Errorf("unexpected advisory ID")
+		return nil, false, fmt.Errorf("unexpected advisory ID")
 	}
 	url := base + match[1] + "/" + strings.ToLower(strings.ReplaceAll(id, ":", "_")) + ".json"
 	response, err := client.Get(url)
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", response.StatusCode)
+		return nil, response.StatusCode >= 500, fmt.Errorf("HTTP %d", response.StatusCode)
 	}
 	var document struct {
 		Document struct {
@@ -63,19 +75,18 @@ func fetchSUSEAdvisory(client *http.Client, base, id string) ([]string, error) {
 		} `json:"vulnerabilities"`
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 32<<20)).Decode(&document); err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	if document.Document.Tracking.ID != id {
-		return nil, fmt.Errorf("document tracks %q", document.Document.Tracking.ID)
+		return nil, false, fmt.Errorf("document tracks %q", document.Document.Tracking.ID)
 	}
-	var cves []string
 	for _, v := range document.Vulnerabilities {
 		if cveID.MatchString(v.CVE) && !contains(cves, v.CVE) {
 			cves = append(cves, v.CVE)
 		}
 	}
 	if len(cves) == 0 {
-		return nil, fmt.Errorf("no CVEs listed")
+		return nil, false, fmt.Errorf("no CVEs listed")
 	}
-	return cves, nil
+	return cves, false, nil
 }

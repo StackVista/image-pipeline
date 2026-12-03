@@ -24,7 +24,7 @@ func main() {
 		os.Exit(2)
 	}
 	var lookupWarnings []error
-	aliases := grypevex.SUSEAdvisories(grypevex.NewSUSEClient(), "https://ftp.suse.com/pub/projects/security/csaf/",
+	aliases := grypevex.SUSEAdvisories(grypevex.NewSUSEClient(), grypevex.SUSECSAFBase,
 		func(err error) { lookupWarnings = append(lookupWarnings, err) })
 	prepared, problems := grypevex.PrepareForImage(*cache, *config, *output, *image, aliases)
 	prepared.Warnings = append(prepared.Warnings, lookupWarnings...)

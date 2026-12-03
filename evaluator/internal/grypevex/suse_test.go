@@ -97,6 +97,12 @@ func TestSUSEAdvisories(t *testing.T) {
 			_, _ = w.Write([]byte(`{"document":{"tracking":{"id":"SUSE-SU-2026:5493-1"}},"vulnerabilities":[{"cve":"CVE-2026-103111"},{"cve":"CVE-2026-103111"},{"cve":"not-a-cve"}]}`))
 		case "/2026/suse-su-2026_1-1.json":
 			_, _ = w.Write([]byte(`{"document":{"tracking":{"id":"SUSE-SU-2026:2-1"}},"vulnerabilities":[{"cve":"CVE-2026-1"}]}`))
+		case "/2026/suse-su-2026_5-1.json":
+			if requests == 5 {
+				http.Error(w, "busy", http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = w.Write([]byte(`{"document":{"tracking":{"id":"SUSE-SU-2026:5-1"}},"vulnerabilities":[{"cve":"CVE-2026-5555"}]}`))
 		case "/2026/suse-su-2026_3-1.json":
 			_, _ = w.Write([]byte(`{"document":{"tracking":{"id":"SUSE-SU-2026:3-1"}},"vulnerabilities":[]}`))
 		default:
@@ -120,7 +126,10 @@ func TestSUSEAdvisories(t *testing.T) {
 			t.Fatalf("%s resolved to %v", id, cves)
 		}
 	}
-	if len(warnings) != 3 || errors.Unwrap(warnings[0]) == nil {
-		t.Fatalf("expected a warning per failed advisory: %v", warnings)
+	if len(warnings) != 3 || errors.Unwrap(warnings[0]) == nil || requests != 4 {
+		t.Fatalf("expected one warning and no retry per permanent failure: %v (%d requests)", warnings, requests)
+	}
+	if cves := resolve("SUSE-SU-2026:5-1"); len(cves) != 1 || requests != 6 {
+		t.Fatalf("transient failure was not retried once: %v (%d requests)", cves, requests)
 	}
 }
