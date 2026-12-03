@@ -1,0 +1,62 @@
+diff --git a/pkg/vex/csaf.go b/pkg/vex/csaf.go
+index 0c0f994..7b7acb3 100644
+--- a/pkg/vex/csaf.go
++++ b/pkg/vex/csaf.go
+@@ -1,6 +1,8 @@
+ package vex
+ 
+ import (
++	"strings"
++
+ 	"github.com/gocsaf/csaf/v3/csaf"
+ 	"github.com/samber/lo"
+ 
+@@ -34,21 +36,27 @@ func (v *CSAF) Filter(result *types.Result, bom *core.BOM) {
+ }
+ 
+ func (v *CSAF) NotAffected(vuln types.DetectedVulnerability, product, subProduct *core.Component) (types.ModifiedFinding, bool) {
++	vulnId := strings.ToUpper(vuln.VulnerabilityID)
+ 	found, ok := lo.Find(v.advisory.Vulnerabilities, func(item *csaf.Vulnerability) bool {
+-		return item.CVE != nil && string(*item.CVE) == vuln.VulnerabilityID
++		if item.CVE != nil && strings.ToUpper(string(*item.CVE)) == vulnId {
++			return true
++		}
++		return lo.ContainsBy(item.IDs, func(id *csaf.VulnerabilityID) bool {
++			return id != nil && id.Text != nil && strings.ToUpper(string(*id.Text)) == vulnId
++		})
+ 	})
+ 	if !ok {
+ 		return types.ModifiedFinding{}, false
+ 	}
+ 
+-	status := v.match(found, product, subProduct)
++	status := v.match(found, product, subProduct, vulnId)
+ 	if status == "" {
+ 		return types.ModifiedFinding{}, false
+ 	}
+ 	return types.NewModifiedFinding(vuln, status, v.statement(found), v.source), true
+ }
+ 
+-func (v *CSAF) match(vuln *csaf.Vulnerability, product, subProduct *core.Component) types.FindingStatus {
++func (v *CSAF) match(vuln *csaf.Vulnerability, product, subProduct *core.Component, vulnId string) types.FindingStatus {
+ 	if product == nil || product.PkgIdentifier.PURL == nil || vuln.ProductStatus == nil {
+ 		return ""
+ 	}
+@@ -60,7 +68,7 @@ func (v *CSAF) match(vuln *csaf.Vulnerability, product, subProduct *core.Compone
+ 	for status, productRange := range productStatusMap {
+ 		for _, p := range productRange {
+ 			productID := lo.FromPtr(p)
+-			logger := v.logger.With(log.String("vulnerability-id", string(*vuln.CVE)),
++			logger := v.logger.With(log.String("vulnerability-id", vulnId),
+ 				log.String("product-id", string(productID)), log.String("status", string(status)))
+ 
+ 			// Check if the product is affected
+@@ -98,7 +106,7 @@ func (v *CSAF) matchRelationship(fullProductID csaf.ProductID, product, subProdu
+ 				continue
+ 			}
+ 			for _, subProductPURL := range rel.SubProducts {
+-				if subProductPURL.Match(subProduct.PkgIdentifier.PURL) {
++				if subProduct != nil && subProductPURL.Match(subProduct.PkgIdentifier.PURL) {
+ 					return category, true
+ 				}
+ 			}

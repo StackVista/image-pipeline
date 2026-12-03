@@ -11,3 +11,5 @@
 .pytest_cache
 
 evaluator/evaluator
+dist-trivy/
+published-trivy/

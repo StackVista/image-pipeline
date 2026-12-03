@@ -15,6 +15,7 @@ jobs:
     permissions:
       contents: write
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -27,6 +28,21 @@ jobs:
           cache-dependency-path: evaluator/go.sum
           cache: false
 
+      - name: Build patched Trivy and check its pins
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          TRIVY_BUILD_TEST=true trivy/build.sh dist-trivy
+          (cd dist-trivy && grep ' trivy_' ../.github/actions/scan-image/scanner-checksums.txt | sha256sum --check --strict)
+          pinned="$(awk '$1 == "TRIVY_RELEASE:" { print $2 }' .github/actions/scan-image/action.yml)"
+          if [ "${pinned}" != "${RELEASE_TAG}" ]; then
+            for asset in dist-trivy/*; do
+              curl --fail --silent --show-error --location --output /dev/null --head \
+                "https://github.com/${GITHUB_REPOSITORY}/releases/download/${pinned}/$(basename "${asset}")"
+            done
+          fi
+
       - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
         with:
           distribution: goreleaser
@@ -34,3 +50,16 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify published Trivy assets
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir published-trivy
+          for asset in dist-trivy/*; do
+            name="$(basename "${asset}")"
+            curl --fail --silent --show-error --location --retry 3 --output "published-trivy/${name}" \
+              "https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${name}"
+          done
+          (cd published-trivy && grep ' trivy_' ../.github/actions/scan-image/scanner-checksums.txt | sha256sum --check --strict)
