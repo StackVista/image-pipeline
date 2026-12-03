@@ -11,6 +11,7 @@ on:
       - "schemas/**"
       - ".github/workflows/action-ci.yml"
       - "scripts/update-scanner-pins.py"
+      - "trivy/**"
   push:
     branches: [main]
     paths:
@@ -21,6 +22,7 @@ on:
       - "schemas/**"
       - ".github/workflows/action-ci.yml"
       - "scripts/update-scanner-pins.py"
+      - "trivy/**"
 
 permissions:
   contents: read
@@ -31,20 +33,37 @@ concurrency:
 
 jobs:
   installer:
-    name: Grype installer regressions
+    name: Scanner installers and patched Trivy build
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
       - name: Test verified release installation
         run: python3 -m unittest discover -s .github/actions/scan-image/tests -v
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version-file: evaluator/go.mod
+          cache: false
+      - name: Build patched Trivy and check its pins
+        run: |
+          set -euo pipefail
+          TRIVY_BUILD_TEST=true trivy/build.sh trivy-candidate
+          (cd trivy-candidate && grep ' trivy_' ../.github/actions/scan-image/scanner-checksums.txt | sha256sum --check --strict)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-candidate
+          path: trivy-candidate/
+          if-no-files-found: error
+          retention-days: 7
 
   action-smoke:
     # End-to-end scan coverage for the composite action. Every PR touching the
     # action, evaluator, VEX config, schemas, or this workflow scans both a clean
     # local image and a digest-pinned vulnerable BCI image.
     name: action-smoke (${{ matrix.case.name }} / ${{ matrix.arch }})
+    needs: installer
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -80,6 +99,26 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trivy-candidate
+          path: ${{ runner.temp }}/trivy-candidate
+
+      - name: Seed candidate Trivy when its release is not published yet
+        run: |
+          set -euo pipefail
+          action=.github/actions/scan-image/action.yml
+          version="$(awk '$1 == "TRIVY_VERSION:" && $2 ~ /^[0-9]/ { print $2 }' "${action}")"
+          release="$(awk '$1 == "TRIVY_RELEASE:" { print $2 }' "${action}")"
+          case "${RUNNER_ARCH}" in X64) arch=amd64 ;; ARM64) arch=arm64 ;; esac
+          asset="trivy_${version}_linux_${arch}"
+          if curl --fail --silent --location --head --output /dev/null \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${release}/${asset}"; then
+            exit 0
+          fi
+          install -D -m 0755 "${RUNNER_TEMP}/trivy-candidate/${asset}" \
+            "${HOME}/.cache/image-pipeline/trivy/${release}/${version}/${RUNNER_OS}-${RUNNER_ARCH}/trivy"
 
       - name: Build local test image
         if: ${{ matrix.case.build_local }}
@@ -117,6 +156,7 @@ jobs:
     # verifies it. Keyless signing uses public Fulcio/Rekor with the workflow's
     # OIDC token; the signature is stored in the local registry.
     name: scan-sign-push-smoke
+    needs: installer
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -130,6 +170,26 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trivy-candidate
+          path: ${{ runner.temp }}/trivy-candidate
+
+      - name: Seed candidate Trivy when its release is not published yet
+        run: |
+          set -euo pipefail
+          action=.github/actions/scan-image/action.yml
+          version="$(awk '$1 == "TRIVY_VERSION:" && $2 ~ /^[0-9]/ { print $2 }' "${action}")"
+          release="$(awk '$1 == "TRIVY_RELEASE:" { print $2 }' "${action}")"
+          case "${RUNNER_ARCH}" in X64) arch=amd64 ;; ARM64) arch=arm64 ;; esac
+          asset="trivy_${version}_linux_${arch}"
+          if curl --fail --silent --location --head --output /dev/null \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${release}/${asset}"; then
+            exit 0
+          fi
+          install -D -m 0755 "${RUNNER_TEMP}/trivy-candidate/${asset}" \
+            "${HOME}/.cache/image-pipeline/trivy/${release}/${version}/${RUNNER_OS}-${RUNNER_ARCH}/trivy"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@ce360397dd3f832beb865e1373c09c0e9f86d70a # v4.0.0

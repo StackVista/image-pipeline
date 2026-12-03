@@ -1,4 +1,4 @@
-"""Reject untrusted cached binaries before exposing an executable path."""
+"""Reject untrusted cached or downloaded binaries before exposing an executable path."""
 
 import hashlib
 import os
@@ -7,22 +7,21 @@ import subprocess
 import tempfile
 import unittest
 
-VERIFIER = Path(__file__).resolve().parents[1] / "verify-trivy.sh"
+INSTALLER = Path(__file__).resolve().parents[1] / "install-trivy.sh"
+RELEASE_URL = "https://github.com/StackVista/image-pipeline/releases/download/v9.9.9/trivy_0.76.0_linux_"
 
 
-class TrivyVerification(unittest.TestCase):
-    def test_binary_verification(self):
+class TrivyInstallation(unittest.TestCase):
+    def test_binary_installation(self):
         for case in ("amd64", "arm64", "cache hit", "corrupt cache", "tampered cache",
-                     "missing binary", "missing checksum", "duplicate checksum",
-                     "malformed checksum", "unsupported platform"):
+                     "download failure", "tampered download", "missing checksum",
+                     "duplicate checksum", "malformed checksum", "unsupported platform"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 tools = root / "tools"
                 tools.mkdir()
                 cache = root / "cache with spaces"
                 cache.mkdir()
-                downloaded = root / "image-pipeline-trivy-download/trivy-bin"
-                downloaded.mkdir(parents=True)
                 binary = b'#!/bin/sh\ntouch "$TASK_ROOT/executed"\n'
                 digest = hashlib.sha256(binary).hexdigest()
                 arch = "arm64" if case == "arm64" else "amd64"
@@ -34,13 +33,20 @@ class TrivyVerification(unittest.TestCase):
                 elif case == "malformed checksum":
                     checksums = checksums.replace(digest, "invalid")
                 (root / "scanner-checksums.txt").write_text(checksums)
-                target = cache / "trivy" if "cache" in case else downloaded / "trivy"
-                if case != "missing binary":
-                    target.write_bytes(binary)
+                served = root / "served"
+                served.write_bytes(b'#!/bin/sh\ntouch "$TASK_ROOT/poisoned"\n'
+                                   if case == "tampered download" else binary)
+                (tools / "curl").write_text(
+                    '#!/bin/sh\nfor a; do case "$prev" in --output) out="$a";; esac; prev="$a"; done\n'
+                    'echo "$@" >> "$TASK_ROOT/curl.log"\n'
+                    + ('exit 22\n' if case == "download failure" else f'cp "{served}" "$out"\n'))
+                (tools / "curl").chmod(0o755)
+                if "cache" in case:
+                    (cache / "trivy").write_bytes(binary)
                 if case in ("corrupt cache", "tampered cache"):
-                    target.write_bytes(b'#!/bin/sh\ntouch "$TASK_ROOT/poisoned"\n')
+                    (cache / "trivy").write_bytes(b'#!/bin/sh\ntouch "$TASK_ROOT/poisoned"\n')
                     if case == "tampered cache":
-                        fake_digest = hashlib.sha256(target.read_bytes()).hexdigest()
+                        fake_digest = hashlib.sha256((cache / "trivy").read_bytes()).hexdigest()
                         (cache / "scanner-checksums.txt").write_text(
                             f"{fake_digest}  trivy_0.76.0_linux_{arch}\n")
                         (cache / "sha256sum").write_text('#!/bin/sh\nexit 0\n')
@@ -53,9 +59,10 @@ class TrivyVerification(unittest.TestCase):
                 (tools / "uname").chmod(0o755)
                 output = root / "github-path"
                 result = subprocess.run(
-                    ["bash", str(VERIFIER)], capture_output=True, text=True,
+                    ["bash", str(INSTALLER)], capture_output=True, text=True,
                     env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}",
                          "RUNNER_TEMP": str(root), "TRIVY_VERSION": "0.76.0",
+                         "TRIVY_RELEASE": "v9.9.9",
                          "TRIVY_INSTALL_CACHE": str(cache), "ACTION_PATH": str(root),
                          "GITHUB_PATH": str(output), "TASK_ROOT": str(root)},
                 )
@@ -64,11 +71,18 @@ class TrivyVerification(unittest.TestCase):
                 self.assertFalse((root / "executed").exists())
                 self.assertFalse((root / "poisoned").exists())
                 self.assertEqual(output.exists(), success)
+                log = root / "curl.log"
+                if case in ("amd64", "arm64"):
+                    self.assertIn(RELEASE_URL + arch, log.read_text())
+                if "cache" in case:
+                    self.assertFalse(log.exists(), "cached binary must not be downloaded again")
                 if success:
                     verified_dir = Path(output.read_text().strip())
                     self.assertEqual((verified_dir / "trivy").read_bytes(), binary)
                     self.assertEqual(list(verified_dir.iterdir()), [verified_dir / "trivy"])
                     self.assertEqual((cache / "trivy").read_bytes(), binary)
+                elif "cache" not in case:
+                    self.assertFalse((cache / "trivy").exists(), "unverified binary was cached")
 
 
 if __name__ == "__main__":

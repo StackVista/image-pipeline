@@ -74,12 +74,14 @@ runs:
       env:
         ACTION_PATH: ${{ github.action_path }}
         TRIVY_VERSION: 0.76.0
+        TRIVY_RELEASE: v1.0.2
         GRYPE_VERSION: 0.118.0
       run: |
-        trivy_install_cache="${HOME}/.cache/image-pipeline/trivy/${TRIVY_VERSION}/${RUNNER_OS}-${RUNNER_ARCH}"
+        trivy_install_cache="${HOME}/.cache/image-pipeline/trivy/${TRIVY_RELEASE}/${TRIVY_VERSION}/${RUNNER_OS}-${RUNNER_ARCH}"
         grype_install_cache="${HOME}/.cache/image-pipeline/grype/${GRYPE_VERSION}/${RUNNER_OS}-${RUNNER_ARCH}"
         echo "repo_root=$(realpath "${ACTION_PATH}/../../..")" >> "$GITHUB_OUTPUT"
         echo "trivy_version=${TRIVY_VERSION}" >> "$GITHUB_OUTPUT"
+        echo "trivy_release=${TRIVY_RELEASE}" >> "$GITHUB_OUTPUT"
         echo "trivy_install_cache=${trivy_install_cache}" >> "$GITHUB_OUTPUT"
         echo "trivy_install_present=$([ -s "${trivy_install_cache}/trivy" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
         echo "grype_version=${GRYPE_VERSION}" >> "$GITHUB_OUTPUT"
@@ -107,23 +109,16 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.paths.outputs.trivy_install_cache }}/trivy
-        key: trivy-binary-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.trivy_version }}
+        key: trivy-binary-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.trivy_version }}-${{ steps.paths.outputs.trivy_release }}
 
-    - name: Set up Trivy
-      if: ${{ steps.paths.outputs.trivy_install_present != 'true' && steps.trivy-binary-cache.outputs.cache-hit != 'true' }}
-      uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
-      with:
-        version: v${{ steps.paths.outputs.trivy_version }}
-        path: ${{ runner.temp }}/image-pipeline-trivy-download
-        cache: false
-
-    - name: Verify Trivy binary
+    - name: Install Trivy
       shell: bash
       env:
         TRIVY_VERSION: ${{ steps.paths.outputs.trivy_version }}
+        TRIVY_RELEASE: ${{ steps.paths.outputs.trivy_release }}
         TRIVY_INSTALL_CACHE: ${{ steps.paths.outputs.trivy_install_cache }}
         ACTION_PATH: ${{ github.action_path }}
-      run: bash "${ACTION_PATH}/verify-trivy.sh"
+      run: bash "${ACTION_PATH}/install-trivy.sh"
 
     - name: Save Trivy binary
       if: ${{ !startsWith(github.event_name, 'pull_request') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.paths.outputs.trivy_install_present != 'true' && steps.trivy-binary-cache.outputs.cache-hit != 'true' }}
