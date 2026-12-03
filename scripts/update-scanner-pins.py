@@ -30,14 +30,16 @@ def build_trivy(version):
                 for arch in ("amd64", "arm64")}
 
 
-def next_release():
+def next_release(current):
+    """Keeps an unpublished pin, which the next release from main publishes; otherwise the next patch."""
     tags = subprocess.run(["git", "ls-remote", "--tags", "--refs", RELEASES, "v*"],
                           check=True, capture_output=True, text=True).stdout
-    versions = [tuple(map(int, m.groups())) for m in
-                re.finditer(r"refs/tags/v(\d+)\.(\d+)\.(\d+)$", tags, re.MULTILINE)]
-    if not versions:
+    published = re.findall(r"refs/tags/(v\d+\.\d+\.\d+)$", tags, re.MULTILINE)
+    if not published:
         raise ValueError("No image-pipeline releases found")
-    major, minor, patch = max(versions)
+    if current not in published:
+        return current
+    major, minor, patch = max(tuple(map(int, tag[1:].split("."))) for tag in published)
     return f"v{major}.{minor}.{patch + 1}"
 
 
@@ -87,7 +89,7 @@ def update_scanners(trivy_version, grype_version, go_toolchain=None, trivy_relea
         action = re.sub(grype_pattern, f"        GRYPE_VERSION: {version}", action, flags=re.MULTILINE)
 
     trivy_pattern, current_trivy = declaration(action, "TRIVY_VERSION", r"0\.\d+\.\d+")
-    release_pattern, _ = declaration(action, "TRIVY_RELEASE", r"v\d+\.\d+\.\d+")
+    release_pattern, current_release = declaration(action, "TRIVY_RELEASE", r"v\d+\.\d+\.\d+")
     toolchain = go_toolchain or original[toolchain_path].strip()
     trivy_changed = (rebuild_trivy or current_trivy != versions["trivy"]
                      or toolchain != original[toolchain_path].strip())
@@ -96,15 +98,15 @@ def update_scanners(trivy_version, grype_version, go_toolchain=None, trivy_relea
         trivy_changed = False
     if trivy_changed:
         action = re.sub(trivy_pattern, f"        TRIVY_VERSION: {versions['trivy']}", action, flags=re.MULTILINE)
-        action = re.sub(release_pattern, f"        TRIVY_RELEASE: {trivy_release or next_release()}",
+        action = re.sub(release_pattern, f"        TRIVY_RELEASE: {trivy_release or next_release(current_release)}",
                         action, flags=re.MULTILINE)
 
     if action == original[action_path] and not trivy_changed:
         return
     try:
         action_path.write_text(action)
-        toolchain_path.write_text(toolchain + "\n")
         if trivy_changed:
+            toolchain_path.write_text(toolchain + "\n")
             pins = {name: digest for name, digest in pins.items() if not name.startswith("trivy_")}
             pins.update(build_trivy(versions["trivy"]))
         checksum_path.write_text("".join(f"{digest}  {name}\n" for name, digest in pins.items()))

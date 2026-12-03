@@ -59,13 +59,9 @@ sources:
 
   trivyGoToolchain:
     name: Latest Go toolchain for the patched Trivy build
-    kind: gittag
-    spec:
-      url: "https://github.com/golang/go.git"
-      versionfilter:
-        kind: regex/semver
-        regex: "^go(1\\.[0-9]+\\.[0-9]+)$"
-        pattern: "*"
+    kind: golang
+    transformers:
+      - addprefix: "go"
 
   grypeVersion:
     name: Latest Grype 0 release tag

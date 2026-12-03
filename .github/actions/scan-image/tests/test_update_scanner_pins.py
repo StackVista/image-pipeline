@@ -36,9 +36,10 @@ class ScannerPinUpdates(unittest.TestCase):
 
         with patch.object(updater, "ACTION_DIR", root), patch.object(updater, "TRIVY_DIR", root), \
                 patch.object(updater, "build_trivy", side_effect=build), \
-                patch.object(updater, "next_release", return_value="v1.0.7"), \
+                patch.object(updater, "next_release", return_value="v1.0.7") as release, \
                 patch.object(updater, "download", return_value=grype_checksums.encode()):
             updater.update_scanners(*args, **kwargs)
+        self.release_calls = release.call_args_list
         return built
 
     def setUp(self):
@@ -69,6 +70,7 @@ class ScannerPinUpdates(unittest.TestCase):
         self.assertIn("        TRIVY_VERSION: 0.77.0\n", built[0][0])
         self.assertEqual(built[0][1], "go1.27.5\n")
         self.assertIn("        TRIVY_RELEASE: v1.0.7\n", (self.root / "action.yml").read_text())
+        self.assertEqual([c.args for c in self.release_calls], [("v1.0.2",)])
         pins = self.pins()
         self.assertEqual(pins["trivy_0.77.0_linux_amd64"], "c" * 64)
         self.assertNotIn("trivy_0.76.0_linux_amd64", pins)
@@ -90,8 +92,19 @@ class ScannerPinUpdates(unittest.TestCase):
         self.assertIn("        TRIVY_RELEASE: v1.0.2\n", (self.root / "action.yml").read_text())
 
     def test_dry_run_skips_the_trivy_build(self):
-        self.assertEqual(self.run_update(self.root, "v0.77.0", "0.118.0", dry_run=True), [])
+        self.assertEqual(self.run_update(self.root, "v0.77.0", "0.118.0", go_toolchain="go1.27.5", dry_run=True), [])
         self.assert_unchanged()
+        self.run_update(self.root, "v0.77.0", "0.119.0", go_toolchain="go1.27.5", dry_run=True)
+        self.assertEqual((self.root / "go-toolchain").read_text(), "go1.27.4\n")
+        self.assertIn("        TRIVY_VERSION: 0.76.0\n", (self.root / "action.yml").read_text())
+        self.assertEqual(self.pins()["grype_0.119.0_linux_amd64.tar.gz"], "a" * 64)
+
+    def test_next_release_keeps_an_unpublished_pin(self):
+        tags = "x\trefs/tags/v1.0.0\nx\trefs/tags/v1.0.1\nx\trefs/tags/v1.0.10\n"
+        result = type("R", (), {"stdout": tags})
+        with patch.object(updater.subprocess, "run", return_value=result):
+            self.assertEqual(updater.next_release("v1.0.11"), "v1.0.11")
+            self.assertEqual(updater.next_release("v1.0.1"), "v1.0.11")
 
     def test_failures_leave_files_unchanged(self):
         for args, kwargs in (

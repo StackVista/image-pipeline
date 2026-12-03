@@ -105,20 +105,8 @@ jobs:
           name: trivy-candidate
           path: ${{ runner.temp }}/trivy-candidate
 
-      - name: Seed candidate Trivy when its release is not published yet
-        run: |
-          set -euo pipefail
-          action=.github/actions/scan-image/action.yml
-          version="$(awk '$1 == "TRIVY_VERSION:" && $2 ~ /^[0-9]/ { print $2 }' "${action}")"
-          release="$(awk '$1 == "TRIVY_RELEASE:" { print $2 }' "${action}")"
-          case "${RUNNER_ARCH}" in X64) arch=amd64 ;; ARM64) arch=arm64 ;; esac
-          asset="trivy_${version}_linux_${arch}"
-          if curl --fail --silent --location --head --output /dev/null \
-            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${release}/${asset}"; then
-            exit 0
-          fi
-          install -D -m 0755 "${RUNNER_TEMP}/trivy-candidate/${asset}" \
-            "${HOME}/.cache/image-pipeline/trivy/${release}/${version}/${RUNNER_OS}-${RUNNER_ARCH}/trivy"
+      - name: Seed candidate Trivy when its release is not tagged yet
+        run: trivy/seed-ci-candidate.sh "${RUNNER_TEMP}/trivy-candidate"
 
       - name: Build local test image
         if: ${{ matrix.case.build_local }}
@@ -176,20 +164,8 @@ jobs:
           name: trivy-candidate
           path: ${{ runner.temp }}/trivy-candidate
 
-      - name: Seed candidate Trivy when its release is not published yet
-        run: |
-          set -euo pipefail
-          action=.github/actions/scan-image/action.yml
-          version="$(awk '$1 == "TRIVY_VERSION:" && $2 ~ /^[0-9]/ { print $2 }' "${action}")"
-          release="$(awk '$1 == "TRIVY_RELEASE:" { print $2 }' "${action}")"
-          case "${RUNNER_ARCH}" in X64) arch=amd64 ;; ARM64) arch=arm64 ;; esac
-          asset="trivy_${version}_linux_${arch}"
-          if curl --fail --silent --location --head --output /dev/null \
-            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${release}/${asset}"; then
-            exit 0
-          fi
-          install -D -m 0755 "${RUNNER_TEMP}/trivy-candidate/${asset}" \
-            "${HOME}/.cache/image-pipeline/trivy/${release}/${version}/${RUNNER_OS}-${RUNNER_ARCH}/trivy"
+      - name: Seed candidate Trivy when its release is not tagged yet
+        run: trivy/seed-ci-candidate.sh "${RUNNER_TEMP}/trivy-candidate"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@ce360397dd3f832beb865e1373c09c0e9f86d70a # v4.0.0

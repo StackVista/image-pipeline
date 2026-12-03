@@ -43,8 +43,9 @@ if [ "${TRIVY_BUILD_TEST:-false}" = "true" ]; then
 fi
 
 mkdir -p "${output_dir}"
+output_dir="$(cd "${output_dir}" && pwd)"
 for arch in amd64 arm64; do
   (cd "${src}" && run_go GOARCH="${arch}" "${go_bin}" build -trimpath -buildvcs=false \
     -ldflags "-s -w -X github.com/aquasecurity/trivy/pkg/version/app.ver=${version}" \
-    -o "$(realpath "${output_dir}")/trivy_${version}_linux_${arch}" ./cmd/trivy)
+    -o "${output_dir}/trivy_${version}_linux_${arch}" ./cmd/trivy)
 done
