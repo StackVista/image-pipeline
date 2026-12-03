@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reproducibly builds patched Trivy linux/amd64 and linux/arm64 binaries into OUTPUT_DIR.
 # The Trivy version comes from scan-image/action.yml and the Go toolchain from trivy/go-toolchain.
-# TRIVY_BUILD_TEST=true also runs Trivy's VEX tests against the patched source.
+# TRIVY_BUILD_TEST=true also runs Trivy's VEX tests and patches_test.go against the patched source.
 set -euo pipefail
 
 output_dir="${1:?usage: build.sh OUTPUT_DIR}"
@@ -37,6 +37,7 @@ for patch in "${here}"/patches/*.patch; do
 done
 
 if [ "${TRIVY_BUILD_TEST:-false}" = "true" ]; then
+  cp "${here}/patches_test.go" "${src}/pkg/vex/stackvista_patches_test.go"
   # The SBOM patch intentionally links OS packages that this upstream test expects to stay unreachable.
   (cd "${src}" && run_go GOARCH="$(run_go "${go_bin}" env GOHOSTARCH)" "${go_bin}" test ./pkg/vex/... \
     -skip 'TestFilter/infinity_loop_for_OS_packages')
