@@ -81,7 +81,8 @@ type advisory struct {
 
 type statement struct {
 	Vulnerability struct {
-		Name string `json:"name"`
+		Name    string   `json:"name"`
+		Aliases []string `json:"aliases,omitempty"`
 	} `json:"vulnerability"`
 	Timestamp       string    `json:"timestamp"`
 	Products        []product `json:"products"`
@@ -115,7 +116,16 @@ type assessmentKey struct {
 	component     string
 }
 
+// AdvisoryAliases returns the CVEs fixed by a vendor advisory, or nil when unknown.
+type AdvisoryAliases func(id string) []string
+
 func Convert(data []byte) ([]byte, error) {
+	return ConvertWithAdvisories(data, nil)
+}
+
+// ConvertWithAdvisories also emits statements for SUSE advisory IDs that aliases resolves to CVEs,
+// because Grype reports the CVE where Trivy reports the advisory.
+func ConvertWithAdvisories(data []byte, aliases AdvisoryAliases) ([]byte, error) {
 	var source advisory
 	if err := json.Unmarshal(data, &source); err != nil {
 		return nil, err
@@ -194,7 +204,7 @@ func Convert(data []byte) ([]byte, error) {
 	}
 	seen := make(map[assessmentKey]string)
 	for _, vulnerability := range source.Vulnerabilities {
-		for _, vulnerabilityID := range vulnerabilityIDs(vulnerability.CVE, vulnerability.IDs) {
+		for _, vulnerabilityID := range vulnerabilityIDs(vulnerability.CVE, vulnerability.IDs, aliases) {
 			for _, status := range statuses {
 				for _, id := range vulnerability.ProductStatus[status.csaf] {
 					p, err := tree.resolve(id)
@@ -202,7 +212,7 @@ func Convert(data []byte) ([]byte, error) {
 						return nil, fmt.Errorf("%s: %w", vulnerabilityID, err)
 					}
 					key := assessmentKey{
-						vulnerability: vulnerabilityID,
+						vulnerability: vulnerabilityID.name,
 						product:       tree.normalized[p.ID],
 					}
 					if len(p.Subcomponents) > 0 {
@@ -220,7 +230,8 @@ func Convert(data []byte) ([]byte, error) {
 						Products:  []product{p},
 						Status:    status.openvex,
 					}
-					s.Vulnerability.Name = vulnerabilityID
+					s.Vulnerability.Name = vulnerabilityID.name
+					s.Vulnerability.Aliases = vulnerabilityID.aliases
 					if s.Status == "not_affected" {
 						for _, flag := range vulnerability.Flags {
 							applies, err := tree.applies(flag, id)
@@ -289,19 +300,37 @@ func Convert(data []byte) ([]byte, error) {
 	return json.MarshalIndent(result, "", "  ")
 }
 
-func vulnerabilityIDs(cve string, ids []identifier) []string {
-	var result []string
-	add := func(id string) {
+type vulnerabilityID struct {
+	name    string
+	aliases []string
+}
+
+func (v vulnerabilityID) String() string { return v.name }
+
+func vulnerabilityIDs(cve string, ids []identifier, aliases AdvisoryAliases) []vulnerabilityID {
+	var result []vulnerabilityID
+	add := func(id string, aliases []string) {
 		id = strings.TrimSpace(id)
-		if id != "" && !contains(result, id) {
-			result = append(result, id)
+		if id == "" {
+			return
 		}
+		for _, existing := range result {
+			if existing.name == id {
+				return
+			}
+		}
+		result = append(result, vulnerabilityID{id, aliases})
 	}
-	add(cve)
+	add(cve, nil)
 	for _, id := range ids {
-		if strings.HasPrefix(id.Text, "CVE-") || strings.HasPrefix(id.Text, "GHSA-") ||
-			strings.HasPrefix(id.Text, "GO-") {
-			add(id.Text)
+		switch {
+		case strings.HasPrefix(id.Text, "CVE-") || strings.HasPrefix(id.Text, "GHSA-") ||
+			strings.HasPrefix(id.Text, "GO-"):
+			add(id.Text, nil)
+		case aliases != nil && suseAdvisoryID.MatchString(id.Text):
+			if cves := aliases(id.Text); len(cves) > 0 {
+				add(id.Text, cves)
+			}
 		}
 	}
 	return result
@@ -374,6 +403,9 @@ func (tree *productTree) resolve(id string) (product, error) {
 		return product{}, err
 	}
 	parent.Subcomponents = []product{component}
+	if alias := slesAlias(component.ID); alias != "" {
+		parent.Subcomponents = append(parent.Subcomponents, product{ID: alias})
+	}
 	return parent, nil
 }
 
@@ -405,4 +437,14 @@ func validJustification(value string) bool {
 		return true
 	}
 	return false
+}
+
+// slesAlias maps Trivy's pkg:rpm/suse namespace to the pkg:rpm/sles namespace Grype uses for SLE images.
+func slesAlias(purl string) string {
+	p, err := packageurl.FromString(purl)
+	if err != nil || p.Type != packageurl.TypeRPM || p.Namespace != "suse" {
+		return ""
+	}
+	p.Namespace = "sles"
+	return p.String()
 }

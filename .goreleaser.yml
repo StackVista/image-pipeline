@@ -61,3 +61,5 @@ release:
   draft: false
   prerelease: auto
   mode: append
+  extra_files:
+    - glob: dist-trivy/trivy_*.gz

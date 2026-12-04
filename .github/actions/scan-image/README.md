@@ -55,11 +55,13 @@ Grype also checks the installed version. A checksum failure stops the action.
 Cache misses retain the existing download sources.
 
 Update `scanner-checksums.txt` when changing either scanner version.
-Trivy entries hash binaries extracted from archives verified against the
-upstream release checksums. Grype entries use the upstream archive checksums.
+Trivy entries hash the patched binaries built reproducibly by
+[`trivy/build.sh`](../../../trivy/build.sh) and published on the
+image-pipeline release named by `TRIVY_RELEASE`. Grype entries use the
+upstream archive checksums.
 Both Linux architectures must have entries.
 Updatecli uses `scripts/update-scanner-pins.py` to update versions and checksums
-together in a reviewed PR. Failed downloads or verification leave both files unchanged.
+together in a reviewed PR. Failed downloads, builds or verification leave the files unchanged.
 
 GitHub scopes caches to each consumer repository. Only default-branch runs
 outside pull-request events save binary caches. PRs restore accessible caches
@@ -72,7 +74,12 @@ is pinned.
 
 ## VEX formats
 
-Trivy reads the original hubs with `--vex repo`. Grype's tested CSAF parsers
+Trivy reads the original hubs with `--vex repo`. Its patches match CSAF
+advisory IDs such as `SUSE-SU-*`, connect OS packages to the image for VEX
+scoping, and consult a lower-precedence hub when a higher one has a document
+for the image but no statement for the finding. See [`trivy/`](../../../trivy/README.md).
+
+Grype's tested CSAF parsers
 do not apply Rancher's image/component relationships, and mixed formats can
 fail depending on input order. Its adapter reads each enabled hub's `index.json`,
 passes through OpenVEX, and converts CSAF to local OpenVEX with image products
@@ -91,6 +98,12 @@ unrepresentable extra identifiers, conflicting statuses, and affected
 assessments without remediation. Supported mappings retain PURL scopes,
 CVE/GHSA/GO identifiers, group-scoped justifications and impacts, and affected
 remediation text with its latest date.
+
+For documents indexed under the scanned image's name, `SUSE-SU-*` identifiers
+are resolved to CVEs from SUSE's published CSAF advisories and kept as statement
+aliases, because Grype reports the CVE. Unresolvable advisories are skipped with
+a warning. RPM subcomponents in Trivy's `pkg:rpm/suse` namespace also get a
+`pkg:rpm/sles` alias, the namespace Grype uses for SLE images.
 
 Conversion omits other advisory identifiers, CVSS rescoring, assessment dates,
 revision history, and other metadata. See the

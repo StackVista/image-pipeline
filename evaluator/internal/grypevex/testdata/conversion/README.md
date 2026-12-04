@@ -37,6 +37,8 @@ produces statements for both identifiers even when it has no `cve` field.
 CSAF-only descriptions, scores and notes are not copied into this compatibility
 format. In particular, the ZooKeeper example documents the current omission of
 `SUSE-SU-*` identifiers; it does not mean those source entries were absent.
+During a scan, `grype-vex --image` resolves those identifiers to CVEs from SUSE's CSAF
+advisories for documents indexed under the scanned image's name.
 
 ## Run the comparison
 
