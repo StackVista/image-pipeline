@@ -86,6 +86,19 @@ func TestPrepareResolvesAdvisoriesOnlyForTheScannedImage(t *testing.T) {
 	if _, problems := PrepareForImage(filepath.Join(root, "cache"), config, filepath.Join(root, "c"), "zookeeper", aliases); len(problems) != 0 || lookups != perDocument {
 		t.Fatalf("resolved advisories outside the scanned image's documents: %d vs %d", lookups, perDocument)
 	}
+
+	shared := filepath.Join(root, "shared")
+	config = filepath.Join(shared, "repository.yaml")
+	write(t, config, []byte("repositories:\n  - name: rancher\n    enabled: true\n"))
+	hub = filepath.Join(shared, "cache/rancher/0.1")
+	write(t, filepath.Join(hub, "index.json"), []byte(`{"packages":[`+
+		`{"id":"pkg:oci/other?repository_url=quay.io%2Fstackstate%2Fother","format":"csaf","location":"zookeeper.json"},`+
+		`{"id":"pkg:oci/zookeeper?repository_url=quay.io%2Fstackstate%2Fzookeeper","format":"csaf","location":"zookeeper.json"}]}`))
+	write(t, filepath.Join(hub, "zookeeper.json"), zookeeperInput(t))
+	lookups = 0
+	if _, problems := PrepareForImage(filepath.Join(shared, "cache"), config, filepath.Join(shared, "out"), "quay.io/stackstate/zookeeper:3.9", aliases); len(problems) != 0 || lookups != perDocument {
+		t.Fatalf("shared document was not resolved for the scanned image: %d vs %d %v", lookups, perDocument, problems)
+	}
 }
 
 func TestSUSEAdvisories(t *testing.T) {

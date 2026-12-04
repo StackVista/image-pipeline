@@ -95,6 +95,14 @@ func PrepareForImage(cacheDir, configPath, outputDir, image string, aliases Advi
 				problems = append(problems, err)
 			}
 		}
+		scanned := map[string]bool{}
+		for _, entry := range entries.Packages {
+			if name != "" && indexedName(entry.ID) == name {
+				if path, err := documentPath(root, entry.Location); err == nil {
+					scanned[path] = true
+				}
+			}
+		}
 		for _, entry := range entries.Packages {
 			path, err := documentPath(root, entry.Location)
 			if err != nil {
@@ -124,7 +132,7 @@ func PrepareForImage(cacheDir, configPath, outputDir, image string, aliases Advi
 				result.OpenVEX++
 			case "csaf":
 				var resolve AdvisoryAliases
-				if name != "" && indexedName(entry.ID) == name {
+				if scanned[path] {
 					resolve = aliases
 				}
 				converted, err := ConvertWithAdvisories(data, resolve)
