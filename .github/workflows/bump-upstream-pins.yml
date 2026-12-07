@@ -70,7 +70,8 @@ jobs:
               --json number,headRefName,headRefOid,isCrossRepository \
               --jq '.[] | select((.isCrossRepository | not) and (.headRefName | startswith("updatecli_main_"))) | "\(.number) \(.headRefName) \(.headRefOid)"' |
             while read -r number branch head; do
-              [ "$(behind "${branch}")" -gt 0 ] || continue
+              commits="$(behind "${branch}")"
+              [ "${commits}" -gt 0 ] || continue
               echo "Updating #${number} (${branch}) with main"
               if ! gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${number}/update-branch" \
                   -f expected_head_sha="${head}" </dev/null >/dev/null; then
@@ -78,7 +79,8 @@ jobs:
                 continue
               fi
               for _ in $(seq 30); do
-                [ "$(behind "${branch}")" -eq 0 ] && continue 2
+                commits="$(behind "${branch}")"
+                [ "${commits}" -eq 0 ] && continue 2
                 sleep 2
               done
               recreate "${number}" "${branch}"
