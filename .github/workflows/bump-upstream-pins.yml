@@ -53,6 +53,29 @@ jobs:
       - name: Install updatecli
         uses: updatecli/updatecli-action@e71be7554f3f940bc439cf720b3e4e379823c562 # v3.2.0
 
+      - name: Update open Updatecli PRs with main
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          # force: true would reset these branches, but with commitUsingApi it drops the new commits (updatecli#11278).
+          gh pr list --repo "${GITHUB_REPOSITORY}" --base main --state open --limit 100 \
+              --json number,headRefName,headRefOid \
+              --jq '.[] | select(.headRefName | startswith("updatecli_main_")) | "\(.number) \(.headRefName) \(.headRefOid)"' |
+            while read -r number branch head; do
+              behind="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${branch}...main" --jq .ahead_by)"
+              [ "${behind}" -gt 0 ] || continue
+              echo "Updating #${number} (${branch}), ${behind} commits behind main"
+              gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${number}/update-branch" \
+                -f expected_head_sha="${head}" >/dev/null
+              for _ in $(seq 30); do
+                behind="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${branch}...main" --jq .ahead_by)"
+                [ "${behind}" -eq 0 ] && continue 2
+                sleep 2
+              done
+              echo "::error::#${number} (${branch}) is still behind main"
+              exit 1
+            done
+
       - name: updatecli pipeline apply
         env:
           # GITHUB_TOKEN is the SCM credential for updatecli (see
