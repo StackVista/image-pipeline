@@ -58,22 +58,30 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           # force: true would reset these branches, but with commitUsingApi it drops the new commits (updatecli#11278).
+          behind() {
+            gh api "repos/${GITHUB_REPOSITORY}/compare/${1}...main" --jq .ahead_by </dev/null
+          }
+          recreate() {
+            echo "::warning::Closing #${1} (${2}); Updatecli recreates it from main"
+            gh pr close "${1}" --repo "${GITHUB_REPOSITORY}" --delete-branch \
+              --comment "Could not update this branch with main; Updatecli recreates it." </dev/null
+          }
           gh pr list --repo "${GITHUB_REPOSITORY}" --base main --state open --limit 100 \
-              --json number,headRefName,headRefOid \
-              --jq '.[] | select(.headRefName | startswith("updatecli_main_")) | "\(.number) \(.headRefName) \(.headRefOid)"' |
+              --json number,headRefName,headRefOid,isCrossRepository \
+              --jq '.[] | select((.isCrossRepository | not) and (.headRefName | startswith("updatecli_main_"))) | "\(.number) \(.headRefName) \(.headRefOid)"' |
             while read -r number branch head; do
-              behind="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${branch}...main" --jq .ahead_by)"
-              [ "${behind}" -gt 0 ] || continue
-              echo "Updating #${number} (${branch}), ${behind} commits behind main"
-              gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${number}/update-branch" \
-                -f expected_head_sha="${head}" >/dev/null
+              [ "$(behind "${branch}")" -gt 0 ] || continue
+              echo "Updating #${number} (${branch}) with main"
+              if ! gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${number}/update-branch" \
+                  -f expected_head_sha="${head}" </dev/null >/dev/null; then
+                recreate "${number}" "${branch}"
+                continue
+              fi
               for _ in $(seq 30); do
-                behind="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${branch}...main" --jq .ahead_by)"
-                [ "${behind}" -eq 0 ] && continue 2
+                [ "$(behind "${branch}")" -eq 0 ] && continue 2
                 sleep 2
               done
-              echo "::error::#${number} (${branch}) is still behind main"
-              exit 1
+              recreate "${number}" "${branch}"
             done
 
       - name: updatecli pipeline apply
