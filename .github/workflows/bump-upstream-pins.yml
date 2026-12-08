@@ -57,6 +57,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
+          set -o pipefail
           # Updatecli cannot reset API-signed branches (updatecli#11278), so stale ones are recreated from main.
           gh pr list --repo "${GITHUB_REPOSITORY}" --base main --state open --limit 100 \
               --json number,headRefName,isCrossRepository \
