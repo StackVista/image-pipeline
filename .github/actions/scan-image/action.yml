@@ -73,9 +73,9 @@ runs:
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
-        TRIVY_VERSION: 0.76.0
-        TRIVY_RELEASE: v1.0.2
-        GRYPE_VERSION: 0.118.0
+        TRIVY_VERSION: 0.77.0
+        TRIVY_RELEASE: v1.0.3
+        GRYPE_VERSION: 0.122.1
       run: |
         trivy_install_cache="${HOME}/.cache/image-pipeline/trivy/${TRIVY_RELEASE}/${TRIVY_VERSION}/${RUNNER_OS}-${RUNNER_ARCH}"
         grype_install_cache="${HOME}/.cache/image-pipeline/grype/${GRYPE_VERSION}/${RUNNER_OS}-${RUNNER_ARCH}"
