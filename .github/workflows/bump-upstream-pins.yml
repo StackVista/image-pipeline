@@ -53,37 +53,20 @@ jobs:
       - name: Install updatecli
         uses: updatecli/updatecli-action@e71be7554f3f940bc439cf720b3e4e379823c562 # v3.2.0
 
-      - name: Update open Updatecli PRs with main
+      - name: Close Updatecli PRs behind main
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          # force: true would reset these branches, but with commitUsingApi it drops the new commits (updatecli#11278).
-          behind() {
-            gh api "repos/${GITHUB_REPOSITORY}/compare/${1}...main" --jq .ahead_by </dev/null
-          }
-          recreate() {
-            echo "::warning::Closing #${1} (${2}); Updatecli recreates it from main"
-            gh pr close "${1}" --repo "${GITHUB_REPOSITORY}" --delete-branch \
-              --comment "Could not update this branch with main; Updatecli recreates it." </dev/null
-          }
+          # Updatecli cannot reset API-signed branches (updatecli#11278), so stale ones are recreated from main.
           gh pr list --repo "${GITHUB_REPOSITORY}" --base main --state open --limit 100 \
-              --json number,headRefName,headRefOid,isCrossRepository \
-              --jq '.[] | select((.isCrossRepository | not) and (.headRefName | startswith("updatecli_main_"))) | "\(.number) \(.headRefName) \(.headRefOid)"' |
-            while read -r number branch head; do
-              commits="$(behind "${branch}")"
+              --json number,headRefName,isCrossRepository \
+              --jq '.[] | select((.isCrossRepository | not) and (.headRefName | startswith("updatecli_main_"))) | "\(.number) \(.headRefName)"' |
+            while read -r number branch; do
+              commits="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${branch}...main" --jq .ahead_by </dev/null)"
               [ "${commits}" -gt 0 ] || continue
-              echo "Updating #${number} (${branch}) with main"
-              if ! gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${number}/update-branch" \
-                  -f expected_head_sha="${head}" </dev/null >/dev/null; then
-                recreate "${number}" "${branch}"
-                continue
-              fi
-              for _ in $(seq 30); do
-                commits="$(behind "${branch}")"
-                [ "${commits}" -eq 0 ] && continue 2
-                sleep 2
-              done
-              recreate "${number}" "${branch}"
+              echo "Closing #${number} (${branch}), ${commits} commits behind main"
+              gh pr close "${number}" --repo "${GITHUB_REPOSITORY}" --delete-branch \
+                --comment "Behind main; Updatecli recreates this PR from main." </dev/null
             done
 
       - name: updatecli pipeline apply
