@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/anchore/packageurl-go"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 type repositoryConfig struct {
