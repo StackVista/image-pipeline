@@ -172,6 +172,27 @@ jobs:
           jq -e '.descriptor.configuration["only-fixed"] == true and
             all(.matches[]; .vulnerability.fix.state == "fixed")' reports/grype.json
 
+  database-cleanup:
+    name: Delete shared scanner databases
+    needs: [databases, action-smoke]
+    if: ${{ always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete scanner database cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DATABASE_CACHE_KEY: action-ci-scanner-db-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          caches="$(gh cache list --key "${DATABASE_CACHE_KEY}" --json key)"
+          if jq -e --arg key "${DATABASE_CACHE_KEY}" 'any(.[]; .key == $key)' <<< "${caches}" > /dev/null; then
+            gh cache delete "${DATABASE_CACHE_KEY}"
+          fi
+
   scan-sign-push-smoke:
     # End-to-end coverage for scan-sign-push: build two per-arch tarballs, run the
     # action against a local registry:2, and confirm it scans, assembles a

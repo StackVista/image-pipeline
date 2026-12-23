@@ -290,7 +290,7 @@ runs:
         GRYPE_CHECK_FOR_APP_UPDATE: "false"
       run: |
         if ! grype db status; then
-          echo "::error::database-cache-key has no usable Grype database; prepare it with with-grype: true"
+          echo "::error::Restored Grype database is missing or invalid (see status above); prepare it with with-grype: true under a fresh key"
           exit 1
         fi
 
