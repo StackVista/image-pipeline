@@ -74,15 +74,17 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          for kind in TRIVY:trivy_ EVALUATOR:image-pipeline-; do
-            prefix="${kind#*:}"
-            trivy/check-assets.sh dist-assets "${prefix}"
-            pinned="$(awk -v key="${kind%%:*}_RELEASE:" '$1 == key && $2 ~ /^v/ { print $2 }' .github/actions/scan-image/action.yml)"
+          for kind in TRIVY:trivy_:2 EVALUATOR:image-pipeline-:4; do
+            IFS=: read -r key prefix count <<< "${kind}"
+            trivy/check-assets.sh dist-assets "${prefix}" "${count}"
+            pinned="$(awk -v key="${key}_RELEASE:" '$1 == key && $2 ~ /^v/ { print $2 }' .github/actions/scan-image/action.yml)"
             if [ "${pinned}" != "${RELEASE_TAG}" ]; then
+              mkdir -p "pinned-${key}"
               for asset in dist-assets/"${prefix}"*.gz; do
-                curl --fail --silent --show-error --location --retry 3 --output /dev/null --head \
+                curl --fail --silent --show-error --location --retry 3 --output "pinned-${key}/$(basename "${asset}")" \
                   "https://github.com/${GITHUB_REPOSITORY}/releases/download/${pinned}/$(basename "${asset}")"
               done
+              trivy/check-assets.sh "pinned-${key}" "${prefix}" "${count}"
             fi
           done
 
@@ -105,5 +107,5 @@ jobs:
             curl --fail --silent --show-error --location --retry 3 --output "published-assets/${name}" \
               "https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${name}"
           done
-          trivy/check-assets.sh published-assets trivy_
-          trivy/check-assets.sh published-assets image-pipeline-
+          trivy/check-assets.sh published-assets trivy_ 2
+          trivy/check-assets.sh published-assets image-pipeline- 4

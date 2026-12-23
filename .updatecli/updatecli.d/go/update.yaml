@@ -1,5 +1,6 @@
 name: Update image-pipeline Go dependencies
 pipelineid: image-pipeline-go
+id: image-pipeline-go-modules
 
 # Go-specific pipeline. Keeping this separate from GitHub Actions updates gives
 # Go module/toolchain bumps their own working branch and PR.
@@ -56,22 +57,3 @@ targets:
           files:
             - go.mod
             - go.sum
-
-  evaluatorReleasePins:
-    name: "evaluator: refresh release checksum pins"
-    kind: shell
-    scmid: default
-    disablesourceinput: true
-    dependson:
-      - evaluatorGoModTidy
-    spec:
-      command: python3 scripts/update-scanner-pins.py --rebuild-evaluator
-      environments:
-        - name: HOME
-        - name: PATH
-      changedif:
-        kind: file/checksum
-        spec:
-          files:
-            - ".github/actions/scan-image/action.yml"
-            - ".github/actions/scan-image/scanner-checksums.txt"

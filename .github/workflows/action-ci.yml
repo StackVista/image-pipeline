@@ -57,6 +57,7 @@ jobs:
         run: |
           set -euo pipefail
           evaluator/build.sh release-candidate
+          test "$(grep -c ' image-pipeline-' .github/actions/scan-image/scanner-checksums.txt)" -eq 4
           if ! (cd release-candidate && grep ' image-pipeline-' ../.github/actions/scan-image/scanner-checksums.txt | sha256sum --check --strict); then
             echo "::error::Evaluator pins are stale; run scripts/update-scanner-pins.py with --rebuild-evaluator"
             exit 1

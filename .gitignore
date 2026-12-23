@@ -13,3 +13,5 @@
 evaluator/evaluator
 dist-assets/
 published-assets/
+pinned-TRIVY/
+pinned-EVALUATOR/
