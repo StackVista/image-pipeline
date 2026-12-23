@@ -58,12 +58,43 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  databases:
+    name: Shared scanner database preparation
+    needs: installer
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trivy-candidate
+          path: ${{ runner.temp }}/trivy-candidate
+
+      - name: Seed candidate Trivy when its release is not tagged yet
+        run: trivy/seed-ci-candidate.sh "${RUNNER_TEMP}/trivy-candidate"
+
+      - name: Prepare databases
+        id: prepare
+        uses: $/.github/actions/scan-image
+        with:
+          prepare-databases: "true"
+          database-cache-key: action-ci-scanner-db-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Assert prepare mode scanned nothing
+        env:
+          DECISION: ${{ steps.prepare.outputs.decision }}
+        run: |
+          test -z "${DECISION}"
+          test ! -e reports/trivy.json
+
   action-smoke:
     # End-to-end scan coverage for the composite action. Every PR touching the
     # action, evaluator, VEX config, schemas, or this workflow scans both a clean
     # local image and a digest-pinned vulnerable BCI image.
     name: action-smoke (${{ matrix.case.name }} / ${{ matrix.arch }})
-    needs: installer
+    needs: [installer, databases]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -124,13 +155,16 @@ jobs:
           mode: ${{ matrix.case.mode }}
           with-grype: "true"
           upload-sarif: "false"
+          database-cache-key: action-ci-scanner-db-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Assert outputs
         env:
+          DATABASE_CACHE_HIT: ${{ steps.scan.outputs.database-cache-hit }}
           DECISION: ${{ steps.scan.outputs.decision }}
           EXPECTED_DECISION: ${{ matrix.case.expected_decision }}
           SARIF_PATH: ${{ steps.scan.outputs.sarif-path }}
         run: |
+          test "${DATABASE_CACHE_HIT}" = "true"
           test "${DECISION}" = "${EXPECTED_DECISION}"
           test "${SARIF_PATH}" = "reports/image-pipeline.sarif"
           test -f reports/image-pipeline.sarif

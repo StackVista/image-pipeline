@@ -3,8 +3,9 @@ description: "Scan a published container image and evaluate vulnerabilities"
 
 inputs:
   image:
-    description: "Image ref to scan"
-    required: true
+    description: "Image ref to scan. Required unless prepare-databases is true"
+    required: false
+    default: ""
   exceptions-path:
     description: "Optional path in the caller workspace containing exception YAML files"
     required: false
@@ -39,6 +40,18 @@ inputs:
     description: "SARIF category for GHAS filterability"
     required: false
     default: release-gate
+  database-cache-key:
+    description: |
+      Optional GitHub Actions cache key for the Trivy, Trivy Java and Grype
+      databases. With prepare-databases, downloads them once and saves them
+      under this key. Otherwise restores them and skips scanner database
+      updates, falling back to normal downloads on a cache miss.
+    required: false
+    default: ""
+  prepare-databases:
+    description: "Only download scanner databases and save them under database-cache-key; scan nothing"
+    required: false
+    default: "false"
   source_registry:
     description: "Optional source registry to docker login to before scanning"
     required: false
@@ -59,6 +72,9 @@ outputs:
   sarif-path:
     description: "Path to the generated SARIF file"
     value: ${{ steps.evaluate.outputs.sarif-path }}
+  database-cache-hit:
+    description: "true when scanner databases were restored from database-cache-key"
+    value: ${{ steps.database-cache.outputs.cache-hit }}
 
 runs:
   using: composite
@@ -73,13 +89,32 @@ runs:
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
+        INPUT_IMAGE: ${{ inputs.image }}
+        INPUT_PREPARE_DATABASES: ${{ inputs.prepare-databases }}
+        INPUT_DATABASE_CACHE_KEY: ${{ inputs.database-cache-key }}
         TRIVY_VERSION: 0.77.0
         TRIVY_RELEASE: v1.0.3
         GRYPE_VERSION: 0.122.1
       run: |
+        set -euo pipefail
+        if [ "${INPUT_PREPARE_DATABASES}" = "true" ]; then
+          if [ -z "${INPUT_DATABASE_CACHE_KEY}" ]; then
+            echo "::error::prepare-databases requires database-cache-key"
+            exit 1
+          fi
+        elif [ -z "${INPUT_IMAGE}" ]; then
+          echo "::error::image is required"
+          exit 1
+        fi
+        repo_root="$(realpath "${ACTION_PATH}/../../..")"
+        evaluator_hash="$(cd "${repo_root}/evaluator" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
+        evaluator_install_cache="${HOME}/.cache/image-pipeline/evaluator/${evaluator_hash}/${RUNNER_OS}-${RUNNER_ARCH}"
         trivy_install_cache="${HOME}/.cache/image-pipeline/trivy/${TRIVY_RELEASE}/${TRIVY_VERSION}/${RUNNER_OS}-${RUNNER_ARCH}"
         grype_install_cache="${HOME}/.cache/image-pipeline/grype/${GRYPE_VERSION}/${RUNNER_OS}-${RUNNER_ARCH}"
-        echo "repo_root=$(realpath "${ACTION_PATH}/../../..")" >> "$GITHUB_OUTPUT"
+        echo "repo_root=${repo_root}" >> "$GITHUB_OUTPUT"
+        echo "evaluator_hash=${evaluator_hash}" >> "$GITHUB_OUTPUT"
+        echo "evaluator_install_cache=${evaluator_install_cache}" >> "$GITHUB_OUTPUT"
+        echo "evaluator_install_present=$([ -x "${evaluator_install_cache}/image-pipeline-evaluate" ] && [ -x "${evaluator_install_cache}/image-pipeline-grype-vex" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
         echo "trivy_version=${TRIVY_VERSION}" >> "$GITHUB_OUTPUT"
         echo "trivy_release=${TRIVY_RELEASE}" >> "$GITHUB_OUTPUT"
         echo "trivy_install_cache=${trivy_install_cache}" >> "$GITHUB_OUTPUT"
@@ -88,20 +123,47 @@ runs:
         echo "grype_install_cache=${grype_install_cache}" >> "$GITHUB_OUTPUT"
         echo "grype_install_present=$([ -s "${grype_install_cache}/grype.tar.gz" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
+    - name: Restore evaluator binaries
+      id: evaluator-binary-cache
+      if: ${{ inputs.prepare-databases != 'true' && steps.paths.outputs.evaluator_install_present != 'true' }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.paths.outputs.evaluator_install_cache }}
+        key: image-pipeline-evaluator-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.evaluator_hash }}
+
     - name: Set up Go
+      if: ${{ inputs.prepare-databases != 'true' && steps.paths.outputs.evaluator_install_present != 'true' && steps.evaluator-binary-cache.outputs.cache-hit != 'true' }}
       uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
       with:
         go-version-file: ${{ steps.paths.outputs.repo_root }}/evaluator/go.mod
-        cache-dependency-path: ${{ steps.paths.outputs.repo_root }}/evaluator/go.sum
+        cache: false
 
     - name: Build evaluator and Grype VEX adapter
+      if: ${{ inputs.prepare-databases != 'true' && steps.paths.outputs.evaluator_install_present != 'true' && steps.evaluator-binary-cache.outputs.cache-hit != 'true' }}
       shell: bash
       working-directory: ${{ steps.paths.outputs.repo_root }}/evaluator
+      env:
+        EVALUATOR_INSTALL_CACHE: ${{ steps.paths.outputs.evaluator_install_cache }}
       run: |
-        go build -o /tmp/image-pipeline-evaluate .
-        go build -o /tmp/image-pipeline-grype-vex ./cmd/grype-vex
-        sudo install -m 0755 /tmp/image-pipeline-evaluate /usr/local/bin/
-        sudo install -m 0755 /tmp/image-pipeline-grype-vex /usr/local/bin/
+        mkdir -p "${EVALUATOR_INSTALL_CACHE}"
+        go build -o "${EVALUATOR_INSTALL_CACHE}/image-pipeline-evaluate" .
+        go build -o "${EVALUATOR_INSTALL_CACHE}/image-pipeline-grype-vex" ./cmd/grype-vex
+
+    - name: Save evaluator binaries
+      if: ${{ !startsWith(github.event_name, 'pull_request') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.prepare-databases != 'true' && steps.paths.outputs.evaluator_install_present != 'true' && steps.evaluator-binary-cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.paths.outputs.evaluator_install_cache }}
+        key: ${{ steps.evaluator-binary-cache.outputs.cache-primary-key }}
+
+    - name: Install evaluator and Grype VEX adapter
+      if: ${{ inputs.prepare-databases != 'true' }}
+      shell: bash
+      env:
+        EVALUATOR_INSTALL_CACHE: ${{ steps.paths.outputs.evaluator_install_cache }}
+      run: |
+        sudo install -m 0755 "${EVALUATOR_INSTALL_CACHE}/image-pipeline-evaluate" /usr/local/bin/
+        sudo install -m 0755 "${EVALUATOR_INSTALL_CACHE}/image-pipeline-grype-vex" /usr/local/bin/
 
     - name: Restore Trivy binary
       id: trivy-binary-cache
@@ -154,7 +216,75 @@ runs:
         path: ${{ steps.paths.outputs.grype_install_cache }}/grype.tar.gz
         key: ${{ steps.grype-binary-cache.outputs.cache-primary-key }}
 
+    - name: Resolve scanner database paths
+      id: databases
+      if: ${{ inputs.database-cache-key != '' }}
+      shell: bash
+      run: |
+        trivy_cache="${TRIVY_CACHE_DIR:-${HOME}/.cache/trivy}"
+        {
+          echo "paths<<EOF"
+          echo "${trivy_cache}/db"
+          echo "${trivy_cache}/java-db"
+          echo "${GRYPE_DB_CACHE_DIR:-${HOME}/.cache/grype/db}"
+          echo "EOF"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Download scanner databases
+      if: ${{ inputs.prepare-databases == 'true' }}
+      shell: bash
+      env:
+        INPUT_WITH_GRYPE: ${{ inputs.with-grype }}
+        GRYPE_CHECK_FOR_APP_UPDATE: "false"
+      run: |
+        set -euo pipefail
+        retry() {
+          for attempt in 1 2 3; do
+            if "$@"; then
+              return 0
+            fi
+            if [ "${attempt}" -eq 3 ]; then
+              echo "::error::$* failed after ${attempt} attempts"
+              return 1
+            fi
+            echo "::warning::$* failed; retrying in 10s (attempt ${attempt}/3)"
+            sleep 10
+          done
+        }
+        grype_pid=""
+        if [ "${INPUT_WITH_GRYPE}" = "true" ]; then
+          retry grype db update &
+          grype_pid=$!
+        fi
+        retry trivy image --skip-version-check --download-db-only
+        retry trivy image --skip-version-check --download-java-db-only
+        if [ -n "${grype_pid}" ]; then
+          wait "${grype_pid}"
+          grype db status
+        fi
+
+    - name: Save scanner databases
+      if: ${{ inputs.prepare-databases == 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.databases.outputs.paths }}
+        key: ${{ inputs.database-cache-key }}
+
+    - name: Restore scanner databases
+      id: database-cache
+      if: ${{ inputs.database-cache-key != '' && inputs.prepare-databases != 'true' }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.databases.outputs.paths }}
+        key: ${{ inputs.database-cache-key }}
+
+    - name: Report scanner database cache miss
+      if: ${{ inputs.database-cache-key != '' && inputs.prepare-databases != 'true' && steps.database-cache.outputs.cache-hit != 'true' }}
+      shell: bash
+      run: echo "::warning::Scanner database cache missed; scanners will download their databases"
+
     - name: Configure and download VEX repos
+      if: ${{ inputs.prepare-databases != 'true' }}
       shell: bash
       env:
         REPO_ROOT: ${{ steps.paths.outputs.repo_root }}
@@ -192,7 +322,7 @@ runs:
         fi
 
     - name: Log in to source registry
-      if: ${{ inputs.source_registry != '' }}
+      if: ${{ inputs.prepare-databases != 'true' && inputs.source_registry != '' }}
       shell: bash
       env:
         SOURCE_REGISTRY: ${{ inputs.source_registry }}
@@ -205,6 +335,7 @@ runs:
             --password-stdin
 
     - name: Trivy secrets scan
+      if: ${{ inputs.prepare-databases != 'true' }}
       shell: bash
       env:
         INPUT_IMAGE: ${{ inputs.image }}
@@ -241,8 +372,11 @@ runs:
         echo "No secrets detected in image."
 
     - name: Trivy vuln scan
+      if: ${{ inputs.prepare-databases != 'true' }}
       shell: bash
       env:
+        TRIVY_SKIP_DB_UPDATE: ${{ steps.database-cache.outputs.cache-hit == 'true' }}
+        TRIVY_SKIP_JAVA_DB_UPDATE: ${{ steps.database-cache.outputs.cache-hit == 'true' }}
         INPUT_IMAGE: ${{ inputs.image }}
         INPUT_SEVERITY: ${{ inputs.severity }}
         INPUT_SKIP_FILES: ${{ inputs.skip-files }}
@@ -283,10 +417,11 @@ runs:
         echo "::endgroup::"
 
     - name: Grype vuln scan
-      if: ${{ inputs.with-grype == 'true' }}
+      if: ${{ inputs.prepare-databases != 'true' && inputs.with-grype == 'true' }}
       shell: bash
       env:
         GRYPE_CHECK_FOR_APP_UPDATE: "false"
+        GRYPE_DB_AUTO_UPDATE: ${{ steps.database-cache.outputs.cache-hit != 'true' }}
         INPUT_IMAGE: ${{ inputs.image }}
         INPUT_SKIP_FILES: ${{ inputs.skip-files }}
         INPUT_MODE: ${{ inputs.mode }}
@@ -313,12 +448,19 @@ runs:
           skip_args+=(--exclude "${path}")
         done <<< "${INPUT_SKIP_FILES}"
 
+        # Grype's Docker source pulls, saves and unpacks the image: three copies on disk.
+        source="${INPUT_IMAGE}"
+        if ! docker image inspect "${INPUT_IMAGE}" > /dev/null 2>&1; then
+          source="registry:${INPUT_IMAGE}"
+        fi
+
         echo "::group::Grype vuln report (table)"
-        grype "${INPUT_IMAGE}" "${vex_args[@]}" "${skip_args[@]}" --by-cve --only-fixed -o table -o "json=reports/grype.json"
+        grype "${source}" "${vex_args[@]}" "${skip_args[@]}" --by-cve --only-fixed -o table -o "json=reports/grype.json"
         echo "::endgroup::"
 
     - name: Evaluate
       id: evaluate
+      if: ${{ inputs.prepare-databases != 'true' }}
       shell: bash
       env:
         INPUT_IMAGE: ${{ inputs.image }}
@@ -360,7 +502,7 @@ runs:
         fi
 
     - name: Upload SARIF
-      if: ${{ inputs.upload-sarif == 'true' }}
+      if: ${{ inputs.prepare-databases != 'true' && inputs.upload-sarif == 'true' }}
       continue-on-error: true
       uses: github/codeql-action/upload-sarif@68bde559dea0fdcac2102bfdf6230c5f70eb485e # v4.35.4
       with:
@@ -368,6 +510,7 @@ runs:
         category: ${{ inputs.sarif-category }}
 
     - name: Gate result
+      if: ${{ inputs.prepare-databases != 'true' }}
       shell: bash
       env:
         EXIT_CODE: ${{ steps.evaluate.outputs.exit-code }}
