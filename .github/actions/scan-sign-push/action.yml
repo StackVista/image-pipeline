@@ -246,16 +246,30 @@ runs:
         set -euo pipefail
 
         IFS=',' read -r -a arch_list <<< "$ARCHES"
+        containerd_store=false
+        if [[ "$(docker info --format '{{json .DriverStatus}}')" == *io.containerd.snapshotter* ]]; then
+          containerd_store=true
+        fi
         per_arch_refs=()
         for raw_arch in "${arch_list[@]}"; do
           arch="${raw_arch//[[:space:]]/}"
           [ -z "$arch" ] && continue
           handle="${HANDLE_BASE}-${arch}"
-          docker push "$handle"
+          # The containerd image store would push an index holding the image and
+          # a BuildKit attestation manifest. Push only the image, as the classic store does.
+          push_args=()
+          if [ "$containerd_store" = "true" ]; then
+            push_args=(--platform "linux/${arch}")
+          fi
+          docker push "${push_args[@]}" "$handle"
           # Resolve the pushed manifest digest via inspect rather than parsing
           # `docker push` stdout, whose `digest:` line format has shifted
           # across docker versions.
           digest=$(docker buildx imagetools inspect "$handle" --format '{{.Manifest.Digest}}')
+          if docker buildx imagetools inspect "${IMAGE}@${digest}" --raw | jq -e 'has("manifests")' >/dev/null; then
+            echo "::error::${handle} was pushed as an index, not a single linux/${arch} image." >&2
+            exit 1
+          fi
           per_arch_refs+=("${IMAGE}@${digest}")
         done
 
