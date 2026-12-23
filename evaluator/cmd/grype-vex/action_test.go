@@ -110,7 +110,7 @@ func TestActionScannerCaching(t *testing.T) {
 			}
 			output := filepath.Join(root, "outputs")
 			command := exec.Command("bash", "-eu", "-c", steps["Resolve repo root"].Run)
-			command.Env = append(os.Environ(), "HOME="+root, "INPUT_IMAGE=example.invalid/image:1", "INPUT_PREPARE_DATABASES=false",
+			command.Env = append(os.Environ(), "HOME="+root, "RUNNER_TEMP="+filepath.Join(root, "tmp"), "INPUT_IMAGE=example.invalid/image:1", "INPUT_PREPARE_DATABASES=false",
 				"INPUT_DATABASE_CACHE_KEY=", "TRIVY_VERSION=0.76.0",
 				"TRIVY_RELEASE=v1.0.2", "EVALUATOR_RELEASE=v1.0.2", "GRYPE_VERSION=0.118.0",
 				"RUNNER_OS=Linux", "RUNNER_ARCH="+arch, "ACTION_PATH="+actionPath, "GITHUB_OUTPUT="+output)
@@ -126,7 +126,7 @@ func TestActionScannerCaching(t *testing.T) {
 				expected = "true"
 			}
 			for _, line := range []string{"trivy_install_cache=" + trivyCache, "grype_install_cache=" + grypeCache,
-				"evaluator_install_cache=" + filepath.Join(root, ".cache/image-pipeline/evaluator/v1.0.2/Linux-"+arch),
+				"evaluator_candidate_dir=" + filepath.Join(root, "tmp/image-pipeline-candidate/evaluator/v1.0.2"),
 				"trivy_install_present=" + expected, "grype_install_present=" + expected} {
 				if !strings.Contains(string(resolved), line+"\n") {
 					t.Fatalf("missing %q: %s", line, resolved)

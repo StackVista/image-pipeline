@@ -1,4 +1,4 @@
-"""Reject untrusted cached or downloaded evaluator binaries before exposing an executable path."""
+"""Reject untrusted candidate or downloaded evaluator binaries before exposing an executable path."""
 
 import gzip
 import hashlib
@@ -15,13 +15,13 @@ NAMES = ("image-pipeline-evaluate", "image-pipeline-grype-vex")
 
 class EvaluatorInstallation(unittest.TestCase):
     def test_binary_installation(self):
-        for case in ("amd64", "arm64", "cache hit", "tampered cache", "download failure",
+        for case in ("amd64", "arm64", "seeded candidate", "tampered candidate", "download failure",
                      "tampered download", "missing checksum", "duplicate checksum", "unsupported platform"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 tools = root / "tools"
                 tools.mkdir()
-                cache = root / "cache with spaces"
+                candidates = root / "candidates with spaces"
                 arch = "arm64" if case == "arm64" else "amd64"
                 binaries = {name: f'#!/bin/sh\ntouch "$TASK_ROOT/executed-{name}"\n'.encode() for name in NAMES}
                 checksums = "".join(f"{hashlib.sha256(binary).hexdigest()}  {name}_linux_{arch}\n"
@@ -42,11 +42,11 @@ class EvaluatorInstallation(unittest.TestCase):
                     'echo "$url" >> "$TASK_ROOT/curl.log"\n'
                     + ('exit 22\n' if case == "download failure" else f'cp "{served}/${{url##*/}}" "$out"\n'))
                 (tools / "curl").chmod(0o755)
-                if "cache" in case:
-                    cache.mkdir()
+                if "candidate" in case:
+                    candidates.mkdir()
                     for name, binary in binaries.items():
-                        (cache / name).write_bytes(b'#!/bin/sh\ntouch "$TASK_ROOT/poisoned"\n'
-                                                   if case == "tampered cache" else binary)
+                        (candidates / name).write_bytes(b'#!/bin/sh\ntouch "$TASK_ROOT/poisoned"\n'
+                                                   if case == "tampered candidate" else binary)
                 (tools / "uname").write_text(
                     '#!/bin/sh\ncase "$1" in -s) echo '
                     + ("Darwin" if case == "unsupported platform" else "Linux")
@@ -58,10 +58,10 @@ class EvaluatorInstallation(unittest.TestCase):
                     ["bash", str(INSTALLER)], capture_output=True, text=True,
                     env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}",
                          "RUNNER_TEMP": str(root), "EVALUATOR_RELEASE": "v9.9.9",
-                         "EVALUATOR_INSTALL_CACHE": str(cache), "ACTION_PATH": str(root),
+                         "EVALUATOR_CANDIDATE_DIR": str(candidates), "ACTION_PATH": str(root),
                          "GITHUB_PATH": str(output), "TASK_ROOT": str(root)},
                 )
-                success = case in ("amd64", "arm64", "cache hit")
+                success = case in ("amd64", "arm64", "seeded candidate")
                 self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
                 self.assertFalse(any(root.glob("executed-*")))
                 self.assertFalse((root / "poisoned").exists())
@@ -70,15 +70,20 @@ class EvaluatorInstallation(unittest.TestCase):
                 if case in ("amd64", "arm64"):
                     self.assertEqual(log.read_text().split(),
                                      [f"{RELEASE_URL}{name}_linux_{arch}.gz" for name in NAMES])
-                if "cache" in case:
-                    self.assertFalse(log.exists(), "cached binaries must not be downloaded again")
+                if "candidate" in case:
+                    self.assertFalse(log.exists(), "seeded candidates must not be downloaded")
                 if success:
                     verified_dir = Path(output.read_text().strip())
                     self.assertEqual(sorted(p.name for p in verified_dir.iterdir()), sorted(NAMES))
                     for name, binary in binaries.items():
                         self.assertEqual((verified_dir / name).read_bytes(), binary)
-                if "cache" not in case:
-                    self.assertFalse(cache.exists(), "downloads must not be written to the seed directory")
+                if "candidate" in case:
+                    self.assertEqual(sorted(p.name for p in candidates.iterdir()), sorted(NAMES))
+                    if case == "seeded candidate":
+                        for name, binary in binaries.items():
+                            self.assertEqual((candidates / name).read_bytes(), binary)
+                else:
+                    self.assertFalse(candidates.exists(), "downloads must not be written to the candidate directory")
 
 
 if __name__ == "__main__":

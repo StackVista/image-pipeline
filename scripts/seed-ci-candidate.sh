@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CI only: before TRIVY_RELEASE or EVALUATOR_RELEASE is tagged, places the CI-built candidates where
-# scan-image looks for cached binaries. scan-image still verifies them against scanner-checksums.txt.
+# scan-image looks for them first. scan-image still verifies them against scanner-checksums.txt.
 # Once a tag exists, scan-image must download its published assets.
 set -euo pipefail
 candidate_dir="${1:?usage: seed-ci-candidate.sh CANDIDATE_DIR}"
@@ -30,7 +30,7 @@ if published "${release}"; then
 else
   for name in image-pipeline-evaluate image-pipeline-grype-vex; do
     install -D -m 0755 "${candidate_dir}/${name}_linux_${arch}" \
-      "${HOME}/.cache/image-pipeline/evaluator/${release}/${RUNNER_OS}-${RUNNER_ARCH}/${name}"
+      "${RUNNER_TEMP}/image-pipeline-candidate/evaluator/${release}/${name}"
   done
   echo "Seeded unpublished ${release} with the CI-built evaluator candidate"
 fi

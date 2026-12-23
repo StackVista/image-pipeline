@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Installs the evaluator and Grype VEX adapter published on the EVALUATOR_RELEASE image-pipeline release (see evaluator/build.sh).
+# CI places unpublished candidates in EVALUATOR_CANDIDATE_DIR; they are verified like downloads.
 set -euo pipefail
 case "$(uname -s)/$(uname -m)" in
   Linux/x86_64) arch=amd64 ;;
@@ -14,7 +15,7 @@ for name in image-pipeline-evaluate image-pipeline-grype-vex; do
   checksum="$(awk -v name="${asset}" \
     '$2 == name { print $1; count++ } END { if (count != 1) exit 1 }' \
     "${ACTION_PATH}/scanner-checksums.txt")"
-  binary="${EVALUATOR_INSTALL_CACHE}/${name}"
+  binary="${EVALUATOR_CANDIDATE_DIR}/${name}"
   if [ ! -s "${binary}" ]; then
     binary="${download_dir}/${name}"
     curl --fail --silent --show-error --location \

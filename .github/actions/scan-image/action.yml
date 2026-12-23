@@ -105,12 +105,12 @@ runs:
           exit 1
         fi
         repo_root="$(realpath "${ACTION_PATH}/../../..")"
-        evaluator_install_cache="${HOME}/.cache/image-pipeline/evaluator/${EVALUATOR_RELEASE}/${RUNNER_OS}-${RUNNER_ARCH}"
+        evaluator_candidate_dir="${RUNNER_TEMP}/image-pipeline-candidate/evaluator/${EVALUATOR_RELEASE}"
         trivy_install_cache="${HOME}/.cache/image-pipeline/trivy/${TRIVY_RELEASE}/${TRIVY_VERSION}/${RUNNER_OS}-${RUNNER_ARCH}"
         grype_install_cache="${HOME}/.cache/image-pipeline/grype/${GRYPE_VERSION}/${RUNNER_OS}-${RUNNER_ARCH}"
         echo "repo_root=${repo_root}" >> "$GITHUB_OUTPUT"
         echo "evaluator_release=${EVALUATOR_RELEASE}" >> "$GITHUB_OUTPUT"
-        echo "evaluator_install_cache=${evaluator_install_cache}" >> "$GITHUB_OUTPUT"
+        echo "evaluator_candidate_dir=${evaluator_candidate_dir}" >> "$GITHUB_OUTPUT"
         echo "trivy_version=${TRIVY_VERSION}" >> "$GITHUB_OUTPUT"
         echo "trivy_release=${TRIVY_RELEASE}" >> "$GITHUB_OUTPUT"
         echo "trivy_install_cache=${trivy_install_cache}" >> "$GITHUB_OUTPUT"
@@ -125,7 +125,7 @@ runs:
       env:
         ACTION_PATH: ${{ github.action_path }}
         EVALUATOR_RELEASE: ${{ steps.paths.outputs.evaluator_release }}
-        EVALUATOR_INSTALL_CACHE: ${{ steps.paths.outputs.evaluator_install_cache }}
+        EVALUATOR_CANDIDATE_DIR: ${{ steps.paths.outputs.evaluator_candidate_dir }}
       run: bash "${ACTION_PATH}/install-evaluator.sh"
 
     - name: Restore Trivy binary
