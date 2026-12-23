@@ -19,7 +19,7 @@ builds:
       - -trimpath
     ldflags:
       - -s -w
-      - -X main.version={{.Version}}
+      - -X main.version=v{{ trimprefix .Version "v" }}
     mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:

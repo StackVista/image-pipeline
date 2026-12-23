@@ -77,9 +77,8 @@ class EvaluatorInstallation(unittest.TestCase):
                     self.assertEqual(sorted(p.name for p in verified_dir.iterdir()), sorted(NAMES))
                     for name, binary in binaries.items():
                         self.assertEqual((verified_dir / name).read_bytes(), binary)
-                        self.assertEqual((cache / name).read_bytes(), binary)
-                elif "cache" not in case:
-                    self.assertFalse(cache.exists(), "unverified binaries were cached")
+                if "cache" not in case:
+                    self.assertFalse(cache.exists(), "downloads must not be written to the seed directory")
 
 
 if __name__ == "__main__":

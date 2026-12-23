@@ -24,9 +24,7 @@ for name in image-pipeline-evaluate image-pipeline-grype-vex; do
     # Bounded so a malformed archive cannot fill the disk before the checksum check.
     gzip -dc "${binary}.gz" | head -c 134217728 > "${binary}"
   fi
-  printf '%s  %s\n' "${checksum}" "${binary}" | sha256sum --check --strict
   install -m 0755 "${binary}" "${verified_dir}/${name}"
+  printf '%s  %s\n' "${checksum}" "${verified_dir}/${name}" | sha256sum --check --strict
 done
-mkdir -p "${EVALUATOR_INSTALL_CACHE}"
-cp "${verified_dir}"/* "${EVALUATOR_INSTALL_CACHE}/"
 echo "${verified_dir}" >> "$GITHUB_PATH"

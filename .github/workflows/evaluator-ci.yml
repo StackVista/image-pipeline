@@ -9,12 +9,14 @@ on:
     paths:
       - "evaluator/**"
       - ".goreleaser.yml"
+      - ".github/actions/scan-image/**"
       - ".github/workflows/evaluator-ci.yml"
   push:
     branches: [main]
     paths:
       - "evaluator/**"
       - ".goreleaser.yml"
+      - ".github/actions/scan-image/**"
       - ".github/workflows/evaluator-ci.yml"
 
 concurrency:
