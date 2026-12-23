@@ -12,7 +12,7 @@ Input/output reference: [`action.yml`](./action.yml).
 ## What it does
 
 1. Builds and installs the evaluator and Grype VEX adapter from this
-   repo, or restores them from a cache keyed by the evaluator source.
+   repo, from Go modules cached by `go.sum` and verified with `go mod verify`.
    The action ref pins both binaries.
 2. Downloads the configured VEX repositories and prepares their indexed
    documents for Grype.
@@ -73,8 +73,9 @@ GitHub scopes caches to each consumer repository. Only default-branch runs
 outside pull-request events save binary caches. PRs restore accessible caches
 without creating or updating them. If the default branch has not populated a
 version's cache, PRs download binaries from the existing sources.
-Evaluator binaries use the same save rules, keyed by a hash of the
-`evaluator/` source tree, operating system and architecture.
+The evaluator's Go modules use the same save rules, keyed by `go.sum`. They
+are verified before every build, and the evaluator binaries themselves are
+never cached across jobs.
 
 By default, vulnerability and Java databases keep the scanners' normal
 download, update and validation behavior. Grype application update checks

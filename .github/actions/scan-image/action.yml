@@ -107,12 +107,10 @@ runs:
           exit 1
         fi
         repo_root="$(realpath "${ACTION_PATH}/../../..")"
-        evaluator_hash="$(cd "${repo_root}/evaluator" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
-        evaluator_install_cache="${HOME}/.cache/image-pipeline/evaluator/${evaluator_hash}/${RUNNER_OS}-${RUNNER_ARCH}"
+        evaluator_install_cache="${RUNNER_TEMP}/image-pipeline-evaluator"
         trivy_install_cache="${HOME}/.cache/image-pipeline/trivy/${TRIVY_RELEASE}/${TRIVY_VERSION}/${RUNNER_OS}-${RUNNER_ARCH}"
         grype_install_cache="${HOME}/.cache/image-pipeline/grype/${GRYPE_VERSION}/${RUNNER_OS}-${RUNNER_ARCH}"
         echo "repo_root=${repo_root}" >> "$GITHUB_OUTPUT"
-        echo "evaluator_hash=${evaluator_hash}" >> "$GITHUB_OUTPUT"
         echo "evaluator_install_cache=${evaluator_install_cache}" >> "$GITHUB_OUTPUT"
         echo "evaluator_install_present=$([ -x "${evaluator_install_cache}/image-pipeline-evaluate" ] && [ -x "${evaluator_install_cache}/image-pipeline-grype-vex" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
         echo "trivy_version=${TRIVY_VERSION}" >> "$GITHUB_OUTPUT"
@@ -123,38 +121,51 @@ runs:
         echo "grype_install_cache=${grype_install_cache}" >> "$GITHUB_OUTPUT"
         echo "grype_install_present=$([ -s "${grype_install_cache}/grype.tar.gz" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
-    - name: Restore evaluator binaries
-      id: evaluator-binary-cache
-      if: ${{ inputs.prepare-databases != 'true' && steps.paths.outputs.evaluator_install_present != 'true' }}
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ steps.paths.outputs.evaluator_install_cache }}
-        key: image-pipeline-evaluator-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.evaluator_hash }}
-
     - name: Set up Go
-      if: ${{ inputs.prepare-databases != 'true' && steps.paths.outputs.evaluator_install_present != 'true' && steps.evaluator-binary-cache.outputs.cache-hit != 'true' }}
+      if: ${{ inputs.prepare-databases != 'true' && steps.paths.outputs.evaluator_install_present != 'true' }}
       uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
       with:
         go-version-file: ${{ steps.paths.outputs.repo_root }}/evaluator/go.mod
         cache: false
 
+    - name: Resolve Go module cache
+      id: go-modules
+      if: ${{ inputs.prepare-databases != 'true' && steps.paths.outputs.evaluator_install_present != 'true' }}
+      shell: bash
+      working-directory: ${{ steps.paths.outputs.repo_root }}/evaluator
+      run: |
+        echo "path=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+        echo "go-sum-hash=$(sha256sum go.sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore Go modules
+      id: go-module-cache
+      if: ${{ inputs.prepare-databases != 'true' && steps.paths.outputs.evaluator_install_present != 'true' }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.go-modules.outputs.path }}
+        key: image-pipeline-evaluator-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-modules.outputs.go-sum-hash }}
+
     - name: Build evaluator and Grype VEX adapter
-      if: ${{ inputs.prepare-databases != 'true' && steps.paths.outputs.evaluator_install_present != 'true' && steps.evaluator-binary-cache.outputs.cache-hit != 'true' }}
+      if: ${{ inputs.prepare-databases != 'true' && steps.paths.outputs.evaluator_install_present != 'true' }}
       shell: bash
       working-directory: ${{ steps.paths.outputs.repo_root }}/evaluator
       env:
         EVALUATOR_INSTALL_CACHE: ${{ steps.paths.outputs.evaluator_install_cache }}
       run: |
+        set -euo pipefail
+        go mod download
+        # Restored modules are untrusted: download checks their hashes against go.sum, verify checks the files.
+        go mod verify
         mkdir -p "${EVALUATOR_INSTALL_CACHE}"
         go build -o "${EVALUATOR_INSTALL_CACHE}/image-pipeline-evaluate" .
         go build -o "${EVALUATOR_INSTALL_CACHE}/image-pipeline-grype-vex" ./cmd/grype-vex
 
-    - name: Save evaluator binaries
-      if: ${{ !startsWith(github.event_name, 'pull_request') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.prepare-databases != 'true' && steps.paths.outputs.evaluator_install_present != 'true' && steps.evaluator-binary-cache.outputs.cache-hit != 'true' }}
+    - name: Save Go modules
+      if: ${{ !startsWith(github.event_name, 'pull_request') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.prepare-databases != 'true' && steps.paths.outputs.evaluator_install_present != 'true' && steps.go-module-cache.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ steps.paths.outputs.evaluator_install_cache }}
-        key: ${{ steps.evaluator-binary-cache.outputs.cache-primary-key }}
+        path: ${{ steps.go-modules.outputs.path }}
+        key: ${{ steps.go-module-cache.outputs.cache-primary-key }}
 
     - name: Install evaluator and Grype VEX adapter
       if: ${{ inputs.prepare-databases != 'true' }}

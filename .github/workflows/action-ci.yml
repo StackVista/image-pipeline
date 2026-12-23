@@ -94,15 +94,16 @@ jobs:
     # End-to-end scan coverage for the composite action. Every PR touching the
     # action, evaluator, VEX config, schemas, or this workflow scans both a clean
     # local image and a digest-pinned vulnerable BCI image.
-    name: action-smoke (${{ matrix.case.name }} / ${{ matrix.arch }})
+    name: action-smoke (${{ matrix.case.name }} / ${{ matrix.runner }})
     needs: [installer, databases]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        arch: [amd64, arm64]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
         case:
-          - name: local-clean
+          - &local-clean
+            name: local-clean
             image: image-pipeline-action-test:latest
             build_local: true
             mode: gate
@@ -123,10 +124,8 @@ jobs:
             mode: inform
             expected_decision: passed
         include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
+          - runner: ubuntu-26.04
+            case: *local-clean
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
