@@ -153,10 +153,11 @@ that `build.sh` builds reproducibly with the tag of `EVALUATOR_RELEASE`
 embedded, which the release attaches next to the patched Trivy, and verifies
 them against `scan-image/scanner-checksums.txt`. After changing anything that
 affects the build, run
-`python3 scripts/update-scanner-pins.py <trivy> <grype> --rebuild-evaluator`.
-It keeps an unpublished `EVALUATOR_RELEASE`, or otherwise sets the next patch
-release. Action CI fails while the pins are stale, and consumers on main
-cannot install the evaluator until that release is tagged.
+`python3 scripts/update-scanner-pins.py --rebuild-evaluator`. When the pins
+change, it keeps an unpublished `EVALUATOR_RELEASE` or otherwise sets the next
+patch release. Updatecli's Go dependency pipeline runs it after `go mod tidy`.
+Action CI fails while the pins are stale, and consumers on main cannot install
+the evaluator until that release is tagged.
 
 ## Related
 

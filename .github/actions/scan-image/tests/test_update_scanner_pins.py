@@ -2,6 +2,8 @@
 
 import importlib.util
 from pathlib import Path
+import hashlib
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -27,14 +29,21 @@ GRYPE_CHECKSUMS = (f'{"a"*64}  grype_0.119.0_linux_amd64.tar.gz\n'
                    f'{"b"*64}  grype_0.119.0_linux_arm64.tar.gz\n')
 
 
+def evaluator_pins(release, toolchain):
+    return {f"{name}_linux_{arch}": hashlib.sha256(f"{release} {toolchain} {name} {arch}".encode()).hexdigest()
+            for name in updater.EVALUATOR_BINARIES for arch in ("amd64", "arm64")}
+
+
 class ScannerPinUpdates(unittest.TestCase):
     def run_update(self, root, *args, build_error=None, grype_checksums=GRYPE_CHECKSUMS, **kwargs):
         built = []
         self.evaluator_builds = []
 
         def build_evaluator():
-            self.evaluator_builds.append(((root / "action.yml").read_text(), (root / "go-toolchain").read_text()))
-            return {f"{name}_linux_{arch}": "e" * 64 for name in updater.EVALUATOR_BINARIES for arch in ("amd64", "arm64")}
+            action, toolchain = (root / "action.yml").read_text(), (root / "go-toolchain").read_text()
+            self.evaluator_builds.append((action, toolchain))
+            release = re.search(r"EVALUATOR_RELEASE: (\S+)", action).group(1)
+            return evaluator_pins(release, toolchain)
 
         def build(version):
             built.append(((root / "action.yml").read_text(), (root / "go-toolchain").read_text()))
@@ -97,21 +106,34 @@ class ScannerPinUpdates(unittest.TestCase):
         self.run_update(self.root, "v0.77.0", "0.118.0")
         self.assertEqual(self.evaluator_builds, [])
         self.assertEqual(self.pins()["image-pipeline-evaluate_linux_amd64"], "5" * 64)
-        self.assertIn("        EVALUATOR_RELEASE: v1.0.1\n", (self.root / "action.yml").read_text())
 
-        self.setUp()
-        self.assertEqual(self.run_update(self.root, "v0.76.0", "0.118.0", rebuild_evaluator=True), [])
-        self.assertEqual(len(self.evaluator_builds), 1)
-        self.assertIn("        EVALUATOR_RELEASE: v1.0.7\n", self.evaluator_builds[0][0])
-        self.assertIn("        TRIVY_RELEASE: v1.0.2\n", (self.root / "action.yml").read_text())
+    def test_stale_evaluator_pins_move_to_the_next_release(self):
+        self.assertEqual(self.run_update(self.root, rebuild_evaluator=True), [])
+        self.assertEqual([b[0].count("EVALUATOR_RELEASE: v1.0.7") for b in self.evaluator_builds], [0, 1])
+        action = (self.root / "action.yml").read_text()
+        self.assertIn("        EVALUATOR_RELEASE: v1.0.7\n", action)
+        self.assertIn("        TRIVY_RELEASE: v1.0.2\n", action)
         pins = self.pins()
-        self.assertEqual(pins["image-pipeline-grype-vex_linux_arm64"], "e" * 64)
+        self.assertEqual({n: d for n, d in pins.items() if n.startswith("image-pipeline-")},
+                         evaluator_pins("v1.0.7", "go1.27.4\n"))
         self.assertEqual(pins["trivy_0.76.0_linux_amd64"], "1" * 64)
 
-        self.setUp()
+    def test_current_evaluator_pins_are_left_alone(self):
+        pins = "".join(line for line in PINS.splitlines(keepends=True) if "image-pipeline-" not in line)
+        pins += "".join(f"{d}  {n}\n" for n, d in evaluator_pins("v1.0.1", "go1.27.4\n").items())
+        (self.root / "scanner-checksums.txt").write_text(pins)
+        self.run_update(self.root, rebuild_evaluator=True)
+        self.assertEqual(len(self.evaluator_builds), 1)
+        self.assertEqual(self.release_calls, [])
+        self.assertEqual((self.root / "action.yml").read_text(), ACTION)
+        self.assertEqual((self.root / "scanner-checksums.txt").read_text(), pins)
+
+    def test_toolchain_change_rebuilds_the_evaluator(self):
         self.run_update(self.root, "v0.76.0", "0.118.0", go_toolchain="go1.27.5", evaluator_release="v2.0.0")
-        self.assertEqual(self.evaluator_builds[0][1], "go1.27.5\n")
+        self.assertEqual(self.evaluator_builds[-1][1], "go1.27.5\n")
         self.assertIn("        EVALUATOR_RELEASE: v2.0.0\n", (self.root / "action.yml").read_text())
+        self.assertEqual(self.pins()["image-pipeline-grype-vex_linux_arm64"],
+                         evaluator_pins("v2.0.0", "go1.27.5\n")["image-pipeline-grype-vex_linux_arm64"])
 
     def test_grype_bump_keeps_trivy(self):
         self.assertEqual(self.run_update(self.root, "v0.76.0", "0.119.0"), [])

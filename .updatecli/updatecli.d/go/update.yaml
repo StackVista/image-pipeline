@@ -56,3 +56,22 @@ targets:
           files:
             - go.mod
             - go.sum
+
+  evaluatorReleasePins:
+    name: "evaluator: refresh release checksum pins"
+    kind: shell
+    scmid: default
+    disablesourceinput: true
+    dependson:
+      - evaluatorGoModTidy
+    spec:
+      command: python3 scripts/update-scanner-pins.py --rebuild-evaluator
+      environments:
+        - name: HOME
+        - name: PATH
+      changedif:
+        kind: file/checksum
+        spec:
+          files:
+            - ".github/actions/scan-image/action.yml"
+            - ".github/actions/scan-image/scanner-checksums.txt"
