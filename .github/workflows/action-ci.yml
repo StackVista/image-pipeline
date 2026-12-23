@@ -74,6 +74,8 @@ jobs:
     needs: installer
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      database-cache-key: ${{ steps.prepare.outputs.database-cache-key }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -92,7 +94,7 @@ jobs:
         uses: $/.github/actions/scan-image
         with:
           prepare-databases: "true"
-          database-cache-key: action-ci-scanner-db-${{ github.run_id }}-${{ github.run_attempt }}
+          database-cache-key: action-ci-scanner-db
 
       - name: Assert prepare mode scanned nothing
         env:
@@ -166,7 +168,7 @@ jobs:
           mode: ${{ matrix.case.mode }}
           with-grype: "true"
           upload-sarif: "false"
-          database-cache-key: action-ci-scanner-db-${{ github.run_id }}-${{ github.run_attempt }}
+          database-cache-key: action-ci-scanner-db
 
       - name: Assert outputs
         env:
@@ -195,9 +197,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          DATABASE_CACHE_KEY: action-ci-scanner-db-${{ github.run_id }}-${{ github.run_attempt }}
+          DATABASE_CACHE_KEY: ${{ needs.databases.outputs.database-cache-key }}
         run: |
           set -euo pipefail
+          [ -n "${DATABASE_CACHE_KEY}" ] || exit 0
           caches="$(gh cache list --key "${DATABASE_CACHE_KEY}" --json key)"
           if jq -e --arg key "${DATABASE_CACHE_KEY}" 'any(.[]; .key == $key)' <<< "${caches}" > /dev/null; then
             gh cache delete "${DATABASE_CACHE_KEY}"

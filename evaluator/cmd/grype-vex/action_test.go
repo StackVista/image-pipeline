@@ -134,6 +134,25 @@ func TestActionScannerCaching(t *testing.T) {
 			}
 		}
 	}
+	for prefix, want := range map[string]string{"scanner-db": "database_cache_key=scanner-db-12345-2\n", "": ""} {
+		root := t.TempDir()
+		output := filepath.Join(root, "outputs")
+		command := exec.Command("bash", "-eu", "-c", steps["Resolve repo root"].Run)
+		command.Env = append(os.Environ(), "HOME="+root, "RUNNER_TEMP="+root, "GITHUB_RUN_ID=12345", "GITHUB_RUN_ATTEMPT=2",
+			"INPUT_IMAGE=example.invalid/image:1", "INPUT_PREPARE_DATABASES=false", "INPUT_DATABASE_CACHE_KEY="+prefix,
+			"TRIVY_VERSION=0.76.0", "TRIVY_RELEASE=v1.0.2", "EVALUATOR_RELEASE=v1.0.2", "GRYPE_VERSION=0.118.0",
+			"RUNNER_OS=Linux", "RUNNER_ARCH=X64", "ACTION_PATH="+actionPath, "GITHUB_OUTPUT="+output)
+		if log, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("key %q: %v\n%s", prefix, err, log)
+		}
+		resolved, err := os.ReadFile(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(resolved), "database_cache_key="); got != (want != "") || !strings.Contains(string(resolved), want) {
+			t.Fatalf("key %q resolved to: %s", prefix, resolved)
+		}
+	}
 }
 
 func TestActionVEXPreparation(t *testing.T) {

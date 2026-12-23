@@ -86,8 +86,10 @@ remain disabled because its version is pinned.
 
 Workflows that scan many images in parallel can download the Trivy, Trivy
 Java and Grype databases once instead of in every job. Run the action once with
-`prepare-databases: "true"` and a `database-cache-key` unique to the run, then
-pass the same key to each scan:
+`prepare-databases: "true"` and a `database-cache-key`, then pass the same key
+to each scan. The action appends the run ID and attempt, because a cache entry
+can't be updated and a key reused across runs would restore an outdated
+database:
 
 ```yaml
 jobs:
@@ -96,14 +98,14 @@ jobs:
       - uses: StackVista/image-pipeline/.github/actions/scan-image@<sha> # <tag>
         with:
           prepare-databases: "true"
-          database-cache-key: scanner-db-${{ github.run_id }}-${{ github.run_attempt }}
+          database-cache-key: scanner-db
   scan:
     needs: databases
     steps:
       - uses: StackVista/image-pipeline/.github/actions/scan-image@<sha> # <tag>
         with:
           image: ${{ matrix.image }}
-          database-cache-key: scanner-db-${{ github.run_id }}-${{ github.run_attempt }}
+          database-cache-key: scanner-db
 ```
 
 Prepare mode installs the scanners, downloads the databases with bounded
@@ -115,7 +117,8 @@ usual. Grype still rejects a database older than its maximum allowed age.
 Prepare with the same `with-grype` value as the scans: a Grype scan fails when
 the restored databases have no Grype database. Each run leaves a cache entry of
 about 1 GB, so delete it once the scans finish, for example with
-`gh cache delete <key>` from a job with `actions: write`.
+`gh cache delete` on the prepare step's `database-cache-key` output from a job
+with `actions: write`.
 
 ## VEX formats
 

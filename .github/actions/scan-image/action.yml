@@ -42,10 +42,11 @@ inputs:
     default: release-gate
   database-cache-key:
     description: |
-      Optional GitHub Actions cache key for the Trivy, Trivy Java and Grype
-      databases. With prepare-databases, downloads them once and saves them
-      under this key. Otherwise restores them and skips scanner database
-      updates, falling back to normal downloads on a cache miss.
+      Optional GitHub Actions cache key prefix for the Trivy, Trivy Java and
+      Grype databases. The action appends the run ID and attempt. With
+      prepare-databases, downloads them once and saves them under that key.
+      Otherwise restores them and skips scanner database updates, falling
+      back to normal downloads on a cache miss.
     required: false
     default: ""
   prepare-databases:
@@ -75,6 +76,9 @@ outputs:
   database-cache-hit:
     description: "true when scanner databases were restored from database-cache-key"
     value: ${{ steps.database-cache.outputs.cache-hit }}
+  database-cache-key:
+    description: "Full scanner database cache key, including the run ID and attempt"
+    value: ${{ steps.paths.outputs.database_cache_key }}
 
 runs:
   using: composite
@@ -109,6 +113,10 @@ runs:
         trivy_install_cache="${HOME}/.cache/image-pipeline/trivy/${TRIVY_RELEASE}/${TRIVY_VERSION}/${RUNNER_OS}-${RUNNER_ARCH}"
         grype_install_cache="${HOME}/.cache/image-pipeline/grype/${GRYPE_VERSION}/${RUNNER_OS}-${RUNNER_ARCH}"
         echo "repo_root=${repo_root}" >> "$GITHUB_OUTPUT"
+        if [ -n "${INPUT_DATABASE_CACHE_KEY}" ]; then
+          # Cache entries are immutable, so a key reused across runs would restore an outdated database.
+          echo "database_cache_key=${INPUT_DATABASE_CACHE_KEY}-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}" >> "$GITHUB_OUTPUT"
+        fi
         echo "evaluator_release=${EVALUATOR_RELEASE}" >> "$GITHUB_OUTPUT"
         echo "evaluator_candidate_dir=${evaluator_candidate_dir}" >> "$GITHUB_OUTPUT"
         echo "trivy_version=${TRIVY_VERSION}" >> "$GITHUB_OUTPUT"
@@ -231,7 +239,7 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.databases.outputs.paths }}
-        key: ${{ inputs.database-cache-key }}
+        key: ${{ steps.paths.outputs.database_cache_key }}
 
     - name: Restore scanner databases
       id: database-cache
@@ -239,7 +247,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.databases.outputs.paths }}
-        key: ${{ inputs.database-cache-key }}
+        key: ${{ steps.paths.outputs.database_cache_key }}
 
     - name: Report scanner database cache miss
       if: ${{ inputs.database-cache-key != '' && inputs.prepare-databases != 'true' && steps.database-cache.outputs.cache-hit != 'true' }}
