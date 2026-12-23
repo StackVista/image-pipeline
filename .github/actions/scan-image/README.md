@@ -110,6 +110,11 @@ hit, scans skip database updates, so every image in the run uses the same
 database build. On a miss, the action warns and the scanners download as
 usual. Grype still rejects a database older than its maximum allowed age.
 
+Prepare with the same `with-grype` value as the scans: a Grype scan fails when
+the restored databases have no Grype database. Each run leaves a cache entry of
+about 1 GB, so delete it once the scans finish, for example with
+`gh cache delete <key>` from a job with `actions: write`.
+
 ## VEX formats
 
 Trivy reads the original hubs with `--vex repo`. Its patches match CSAF

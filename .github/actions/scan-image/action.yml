@@ -283,6 +283,17 @@ runs:
       shell: bash
       run: echo "::warning::Scanner database cache missed; scanners will download their databases"
 
+    - name: Check restored Grype database
+      if: ${{ inputs.with-grype == 'true' && steps.database-cache.outputs.cache-hit == 'true' }}
+      shell: bash
+      env:
+        GRYPE_CHECK_FOR_APP_UPDATE: "false"
+      run: |
+        if ! grype db status; then
+          echo "::error::database-cache-key has no usable Grype database; prepare it with with-grype: true"
+          exit 1
+        fi
+
     - name: Configure and download VEX repos
       if: ${{ inputs.prepare-databases != 'true' }}
       shell: bash
