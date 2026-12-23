@@ -11,9 +11,9 @@ Input/output reference: [`action.yml`](./action.yml).
 
 ## What it does
 
-1. Builds and installs the evaluator and Grype VEX adapter from this
-   repo, from Go modules cached by `go.sum` and verified with `go mod verify`.
-   The action ref pins both binaries.
+1. Installs the evaluator and Grype VEX adapter published on the
+   image-pipeline release named by `EVALUATOR_RELEASE`, verified against
+   `scanner-checksums.txt`. The action ref pins both binaries.
 2. Downloads the configured VEX repositories and prepares their indexed
    documents for Grype.
 3. Runs **Trivy** secrets scan with bounded retries (no exception path —
@@ -63,8 +63,11 @@ Cache misses retain the existing download sources.
 Update `scanner-checksums.txt` when changing either scanner version.
 Trivy entries hash the patched binaries built reproducibly by
 [`trivy/build.sh`](../../../trivy/build.sh) and published on the
-image-pipeline release named by `TRIVY_RELEASE`. Grype entries use the
-upstream archive checksums.
+image-pipeline release named by `TRIVY_RELEASE`. Evaluator entries hash
+the binaries built reproducibly by
+[`evaluator/build.sh`](../../../evaluator/build.sh) and published on the
+release named by `EVALUATOR_RELEASE`. Grype entries use the upstream archive
+checksums.
 Both Linux architectures must have entries.
 Updatecli uses `scripts/update-scanner-pins.py` to update versions and checksums
 together in a reviewed PR. Failed downloads, builds or verification leave the files unchanged.
@@ -73,9 +76,7 @@ GitHub scopes caches to each consumer repository. Only default-branch runs
 outside pull-request events save binary caches. PRs restore accessible caches
 without creating or updating them. If the default branch has not populated a
 version's cache, PRs download binaries from the existing sources.
-The evaluator's Go modules use the same save rules, keyed by `go.sum`. They
-are verified before every build, and the evaluator binaries themselves are
-never cached across jobs.
+The evaluator is downloaded in every job and not cached through GitHub Actions.
 
 By default, vulnerability and Java databases keep the scanners' normal
 download, update and validation behavior. Grype application update checks

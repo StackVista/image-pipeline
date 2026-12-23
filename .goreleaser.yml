@@ -62,4 +62,5 @@ release:
   prerelease: auto
   mode: append
   extra_files:
-    - glob: dist-trivy/trivy_*.gz
+    - glob: dist-assets/trivy_*.gz
+    - glob: dist-assets/image-pipeline-*.gz

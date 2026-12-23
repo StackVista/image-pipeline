@@ -13,13 +13,16 @@ spec.loader.exec_module(updater)
 
 ACTION = ("        TRIVY_VERSION: 0.76.0\n"
           "        TRIVY_RELEASE: v1.0.2\n"
+          "        EVALUATOR_RELEASE: v1.0.1\n"
           "        GRYPE_VERSION: 0.118.0\n"
           "        TRIVY_VERSION: ${{ steps.paths.outputs.trivy_version }}\n"
           "        GRYPE_VERSION: ${{ steps.paths.outputs.grype_version }}\n")
 PINS = (f'{"1"*64}  trivy_0.76.0_linux_amd64\n'
         f'{"2"*64}  trivy_0.76.0_linux_arm64\n'
         f'{"3"*64}  grype_0.118.0_linux_amd64.tar.gz\n'
-        f'{"4"*64}  grype_0.118.0_linux_arm64.tar.gz\n')
+        f'{"4"*64}  grype_0.118.0_linux_arm64.tar.gz\n'
+        f'{"5"*64}  image-pipeline-evaluate_linux_amd64\n'
+        f'{"6"*64}  image-pipeline-grype-vex_linux_amd64\n')
 GRYPE_CHECKSUMS = (f'{"a"*64}  grype_0.119.0_linux_amd64.tar.gz\n'
                    f'{"b"*64}  grype_0.119.0_linux_arm64.tar.gz\n')
 
@@ -27,6 +30,11 @@ GRYPE_CHECKSUMS = (f'{"a"*64}  grype_0.119.0_linux_amd64.tar.gz\n'
 class ScannerPinUpdates(unittest.TestCase):
     def run_update(self, root, *args, build_error=None, grype_checksums=GRYPE_CHECKSUMS, **kwargs):
         built = []
+        self.evaluator_builds = []
+
+        def build_evaluator():
+            self.evaluator_builds.append(((root / "action.yml").read_text(), (root / "go-toolchain").read_text()))
+            return {f"{name}_linux_{arch}": "e" * 64 for name in updater.EVALUATOR_BINARIES for arch in ("amd64", "arm64")}
 
         def build(version):
             built.append(((root / "action.yml").read_text(), (root / "go-toolchain").read_text()))
@@ -36,6 +44,7 @@ class ScannerPinUpdates(unittest.TestCase):
 
         with patch.object(updater, "ACTION_DIR", root), patch.object(updater, "TRIVY_DIR", root), \
                 patch.object(updater, "build_trivy", side_effect=build), \
+                patch.object(updater, "build_evaluator", side_effect=build_evaluator), \
                 patch.object(updater, "next_release", return_value="v1.0.7") as release, \
                 patch.object(updater, "download", return_value=grype_checksums.encode()):
             updater.update_scanners(*args, **kwargs)
@@ -70,7 +79,7 @@ class ScannerPinUpdates(unittest.TestCase):
         self.assertIn("        TRIVY_VERSION: 0.77.0\n", built[0][0])
         self.assertEqual(built[0][1], "go1.27.5\n")
         self.assertIn("        TRIVY_RELEASE: v1.0.7\n", (self.root / "action.yml").read_text())
-        self.assertEqual([c.args for c in self.release_calls], [("v1.0.2",)])
+        self.assertEqual([c.args for c in self.release_calls], [("v1.0.2",), ("v1.0.1",)])
         pins = self.pins()
         self.assertEqual(pins["trivy_0.77.0_linux_amd64"], "c" * 64)
         self.assertNotIn("trivy_0.76.0_linux_amd64", pins)
@@ -83,6 +92,26 @@ class ScannerPinUpdates(unittest.TestCase):
         self.assertEqual(len(self.run_update(self.root, "v0.76.0", "0.118.0", trivy_release="v2.0.0",
                                              rebuild_trivy=True)), 1)
         self.assertIn("        TRIVY_RELEASE: v2.0.0\n", (self.root / "action.yml").read_text())
+
+    def test_evaluator_rebuilds_on_request_or_toolchain_change_only(self):
+        self.run_update(self.root, "v0.77.0", "0.118.0")
+        self.assertEqual(self.evaluator_builds, [])
+        self.assertEqual(self.pins()["image-pipeline-evaluate_linux_amd64"], "5" * 64)
+        self.assertIn("        EVALUATOR_RELEASE: v1.0.1\n", (self.root / "action.yml").read_text())
+
+        self.setUp()
+        self.assertEqual(self.run_update(self.root, "v0.76.0", "0.118.0", rebuild_evaluator=True), [])
+        self.assertEqual(len(self.evaluator_builds), 1)
+        self.assertIn("        EVALUATOR_RELEASE: v1.0.7\n", self.evaluator_builds[0][0])
+        self.assertIn("        TRIVY_RELEASE: v1.0.2\n", (self.root / "action.yml").read_text())
+        pins = self.pins()
+        self.assertEqual(pins["image-pipeline-grype-vex_linux_arm64"], "e" * 64)
+        self.assertEqual(pins["trivy_0.76.0_linux_amd64"], "1" * 64)
+
+        self.setUp()
+        self.run_update(self.root, "v0.76.0", "0.118.0", go_toolchain="go1.27.5", evaluator_release="v2.0.0")
+        self.assertEqual(self.evaluator_builds[0][1], "go1.27.5\n")
+        self.assertIn("        EVALUATOR_RELEASE: v2.0.0\n", (self.root / "action.yml").read_text())
 
     def test_grype_bump_keeps_trivy(self):
         self.assertEqual(self.run_update(self.root, "v0.76.0", "0.119.0"), [])
@@ -113,6 +142,7 @@ class ScannerPinUpdates(unittest.TestCase):
             (("v0.77.0; echo unsafe", "0.118.0"), {}),
             (("v0.77.0", "0.118.0"), {"go_toolchain": "latest"}),
             (("v0.77.0", "0.118.0"), {"trivy_release": "next"}),
+            (("v0.76.0", "0.118.0"), {"rebuild_evaluator": True, "evaluator_release": "next"}),
         ):
             with self.subTest(args=args, kwargs=kwargs):
                 with self.assertRaises((ValueError, OSError)):

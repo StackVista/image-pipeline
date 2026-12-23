@@ -36,12 +36,23 @@ func TestActionScannerCaching(t *testing.T) {
 	cacheSteps := 0
 	for i, step := range action.Runs.Steps {
 		steps[step.Name], indices[step.Name] = step, i
-		if strings.HasPrefix(step.Uses, "actions/cache/") {
+		if strings.HasPrefix(step.Uses, "actions/cache/") && !strings.HasSuffix(step.Name, "scanner databases") {
 			cacheSteps++
 		}
 	}
 	if cacheSteps != 4 {
-		t.Fatal("only the two scanner binaries may be restored and saved")
+		t.Fatal("only the two scanner binaries and the shared scanner databases may be restored and saved")
+	}
+	evaluator := steps["Install evaluator and Grype VEX adapter"]
+	if evaluator.Run != `bash "${ACTION_PATH}/install-evaluator.sh"` ||
+		evaluator.Env["EVALUATOR_RELEASE"] != "${{ steps.paths.outputs.evaluator_release }}" ||
+		!(indices["Install evaluator and Grype VEX adapter"] < indices["Trivy secrets scan"]) {
+		t.Fatal("the evaluator must come from its verified image-pipeline release before scanning")
+	}
+	for _, step := range action.Runs.Steps {
+		if strings.Contains(step.Uses, "setup-go") || strings.Contains(step.Run, "go build") {
+			t.Fatal("the evaluator must not be built by the action")
+		}
 	}
 	for _, scanner := range []struct{ name, label, file, gate, verify, key string }{
 		{"trivy", "Trivy binary", "/trivy", "", "Install Trivy", "-${{ steps.paths.outputs.trivy_release }}"},
@@ -99,7 +110,9 @@ func TestActionScannerCaching(t *testing.T) {
 			}
 			output := filepath.Join(root, "outputs")
 			command := exec.Command("bash", "-eu", "-c", steps["Resolve repo root"].Run)
-			command.Env = append(os.Environ(), "HOME="+root, "TRIVY_VERSION=0.76.0", "TRIVY_RELEASE=v1.0.2", "GRYPE_VERSION=0.118.0",
+			command.Env = append(os.Environ(), "HOME="+root, "INPUT_IMAGE=example.invalid/image:1", "INPUT_PREPARE_DATABASES=false",
+				"INPUT_DATABASE_CACHE_KEY=", "TRIVY_VERSION=0.76.0",
+				"TRIVY_RELEASE=v1.0.2", "EVALUATOR_RELEASE=v1.0.2", "GRYPE_VERSION=0.118.0",
 				"RUNNER_OS=Linux", "RUNNER_ARCH="+arch, "ACTION_PATH="+actionPath, "GITHUB_OUTPUT="+output)
 			if log, err := command.CombinedOutput(); err != nil {
 				t.Fatalf("cache resolution: %v\n%s", err, log)
@@ -113,6 +126,7 @@ func TestActionScannerCaching(t *testing.T) {
 				expected = "true"
 			}
 			for _, line := range []string{"trivy_install_cache=" + trivyCache, "grype_install_cache=" + grypeCache,
+				"evaluator_install_cache=" + filepath.Join(root, ".cache/image-pipeline/evaluator/v1.0.2/Linux-"+arch),
 				"trivy_install_present=" + expected, "grype_install_present=" + expected} {
 				if !strings.Contains(string(resolved), line+"\n") {
 					t.Fatalf("missing %q: %s", line, resolved)
