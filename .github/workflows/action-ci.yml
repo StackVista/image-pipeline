@@ -188,7 +188,7 @@ jobs:
         run: |
           set -euo pipefail
           actual=false
-          if docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter'; then
+          if [[ "$(docker info --format '{{json .DriverStatus}}')" == *io.containerd.snapshotter* ]]; then
             actual=true
           fi
           test "$actual" = "$EXPECT_CONTAINERD"
