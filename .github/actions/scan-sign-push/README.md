@@ -158,10 +158,10 @@ Any tag on the signed digest verifies, including tags added later by a retag
   matches its declared arch (guards QEMU cross-build mislabelling) and that the
   assembled manifest list references exactly the per-arch children it pushed
   (guards a concurrent run re-pointing a shared tag).
-- With Docker's containerd image store (the default on `ubuntu-26.04`), each
-  per-arch push is an index holding the image and a BuildKit attestation
-  manifest. The action publishes only the image for that arch, matching the
-  classic image store, which never pushes attestations.
+- With Docker's containerd image store (the default on `ubuntu-26.04`), local
+  images carry a BuildKit attestation manifest. The action pushes only the
+  image for each arch, so attestations never reach the registry, matching the
+  classic image store.
 - **Secret scanning always blocks**; CVE scanning is inform-only and never fails
   the job (it is uploaded as Code Scanning alerts for visibility).
 - Temporary `sig-handle-<run>-<attempt>-<arch>` / `-list` tags are used to address

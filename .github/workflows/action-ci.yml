@@ -143,13 +143,19 @@ jobs:
     # multi-arch manifest under every tag, keyless-signs the assembled digest, and
     # verifies it. Keyless signing uses public Fulcio/Rekor with the workflow's
     # OIDC token; the signature is stored in the local registry.
-    name: scan-sign-push-smoke (${{ matrix.runner }})
+    name: scan-sign-push-smoke (${{ matrix.runner }} / ${{ matrix.builder }})
     needs: installer
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-26.04]
+        include:
+          - runner: ubuntu-24.04
+            builder: docker-container
+          - runner: ubuntu-26.04
+            builder: docker-container
+          - runner: ubuntu-26.04
+            builder: default
     permissions:
       contents: read
       id-token: write
@@ -171,25 +177,49 @@ jobs:
       - name: Seed candidate Trivy when its release is not tagged yet
         run: trivy/seed-ci-candidate.sh "${RUNNER_TEMP}/trivy-candidate"
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@ce360397dd3f832beb865e1373c09c0e9f86d70a # v4.0.0
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
         with:
           driver-opts: network=host
 
+      - name: Assert the runner's Docker image store
+        env:
+          EXPECT_CONTAINERD: ${{ matrix.runner == 'ubuntu-26.04' }}
+        run: |
+          set -euo pipefail
+          actual=false
+          if docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter'; then
+            actual=true
+          fi
+          test "$actual" = "$EXPECT_CONTAINERD"
+
       - name: Build per-arch tarballs
+        env:
+          BUILDER: ${{ matrix.builder }}
         run: |
           set -euo pipefail
           ctx="$(mktemp -d)"
           printf 'FROM scratch\nCOPY hello.txt /hello.txt\n' > "$ctx/Dockerfile"
           echo hello > "$ctx/hello.txt"
-          # The default builder stores images like a plain docker build: on the
-          # containerd image store, with an attestation manifest.
           for arch in amd64 arm64; do
-            docker buildx build --builder default --platform "linux/${arch}" \
-              --tag "smoke-build:${arch}" "$ctx"
-            docker save "smoke-build:${arch}" --output "image-${arch}.tar"
+            if [ "$BUILDER" = "default" ]; then
+              docker buildx build --builder default --platform "linux/${arch}" \
+                --tag "smoke-build:${arch}" "$ctx"
+              docker save "smoke-build:${arch}" --output "image-${arch}.tar"
+            else
+              docker buildx build --platform "linux/${arch}" \
+                --output "type=docker,dest=image-${arch}.tar" "$ctx"
+            fi
+          done
+
+      - name: Assert the default builder attached attestation manifests
+        if: ${{ matrix.runner == 'ubuntu-26.04' && matrix.builder == 'default' }}
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            index="$(tar -xOf "image-${arch}.tar" index.json | jq -r '.manifests[0].digest | sub("sha256:"; "")')"
+            tar -xOf "image-${arch}.tar" "blobs/sha256/${index}" \
+              | jq -e 'any(.manifests[]?; .annotations["vnd.docker.reference.type"] == "attestation-manifest")'
           done
 
       - name: scan-sign-push
@@ -223,11 +253,16 @@ jobs:
           docker buildx imagetools inspect "localhost:5000/smoke/scan-sign-push@${d0}" --raw \
             | jq -e '[.manifests[].platform | "\(.os)/\(.architecture)"] | sort == ["linux/amd64", "linux/arm64"]'
 
-      - name: Assert the containerd image store pushed per-arch indexes
-        if: ${{ matrix.runner == 'ubuntu-26.04' }}
+      - name: Assert per-arch handles are single images
         run: |
           set -euo pipefail
           for arch in amd64 arm64; do
             docker buildx imagetools inspect "localhost:5000/smoke/scan-sign-push:sig-handle-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${arch}" --raw \
-              | jq -e 'has("manifests")'
+              | jq -e 'has("manifests") | not'
           done
+
+      - name: Assert the last scan read the arm64 image
+        run: |
+          set -euo pipefail
+          jq -e '.Metadata.ImageConfig.architecture == "arm64"' reports/trivy.json
+          jq -e '.source.target.architecture == "arm64"' reports/grype.json
