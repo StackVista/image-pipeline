@@ -256,6 +256,18 @@ runs:
           # `docker push` stdout, whose `digest:` line format has shifted
           # across docker versions.
           digest=$(docker buildx imagetools inspect "$handle" --format '{{.Manifest.Digest}}')
+          # The containerd image store pushes an index of the image plus an
+          # attestation manifest. Publish only the image, as the classic store does.
+          raw=$(docker buildx imagetools inspect "$handle" --raw)
+          if jq -e 'has("manifests")' <<< "$raw" >/dev/null; then
+            mapfile -t children < <(jq -r --arg arch "$arch" \
+              '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest' <<< "$raw")
+            if [ "${#children[@]}" -ne 1 ]; then
+              echo "::error::${handle} is an index with ${#children[@]} linux/${arch} images; expected exactly one." >&2
+              exit 1
+            fi
+            digest="${children[0]}"
+          fi
           per_arch_refs+=("${IMAGE}@${digest}")
         done
 
