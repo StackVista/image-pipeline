@@ -13,6 +13,8 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 ACTION_DIR = ROOT / ".github/actions/scan-image"
 TRIVY_DIR = ROOT / "trivy"
+EVALUATOR_DIR = ROOT / "evaluator"
+EVALUATOR_BINARIES = ("image-pipeline-evaluate", "image-pipeline-grype-vex")
 RELEASES = "https://github.com/StackVista/image-pipeline.git"
 
 
@@ -28,6 +30,14 @@ def build_trivy(version):
         return {f"trivy_{version}_linux_{arch}":
                 hashlib.sha256((Path(output) / f"trivy_{version}_linux_{arch}").read_bytes()).hexdigest()
                 for arch in ("amd64", "arm64")}
+
+
+def build_evaluator():
+    """Builds the evaluator binaries and returns their pins; build.sh reads the release already written."""
+    with tempfile.TemporaryDirectory() as output:
+        subprocess.run([str(EVALUATOR_DIR / "build.sh"), output], check=True)
+        return {f"{name}_linux_{arch}": hashlib.sha256((Path(output) / f"{name}_linux_{arch}").read_bytes()).hexdigest()
+                for name in EVALUATOR_BINARIES for arch in ("amd64", "arm64")}
 
 
 def next_release(current):
@@ -51,8 +61,8 @@ def declaration(action, name, value_pattern):
     return pattern, matches[0]
 
 
-def update_scanners(trivy_version, grype_version, go_toolchain=None, trivy_release=None,
-                    rebuild_trivy=False, dry_run=False):
+def update_scanners(trivy_version=None, grype_version=None, go_toolchain=None, trivy_release=None,
+                    rebuild_trivy=False, dry_run=False, evaluator_release=None, rebuild_evaluator=False):
     action_path = ACTION_DIR / "action.yml"
     checksum_path = ACTION_DIR / "scanner-checksums.txt"
     toolchain_path = TRIVY_DIR / "go-toolchain"
@@ -62,6 +72,8 @@ def update_scanners(trivy_version, grype_version, go_toolchain=None, trivy_relea
 
     versions = {}
     for scanner, requested in (("trivy", trivy_version), ("grype", grype_version)):
+        if requested is None:
+            requested = declaration(action, f"{scanner.upper()}_VERSION", r"0\.\d+\.\d+")[1]
         version = requested.removeprefix("v")
         if not re.fullmatch(r"0\.\d+\.\d+", version):
             raise ValueError(f"Invalid {scanner} version: {requested}")
@@ -70,6 +82,8 @@ def update_scanners(trivy_version, grype_version, go_toolchain=None, trivy_relea
         raise ValueError(f"Invalid Go toolchain: {go_toolchain}")
     if trivy_release is not None and not re.fullmatch(r"v\d+\.\d+\.\d+", trivy_release):
         raise ValueError(f"Invalid Trivy release: {trivy_release}")
+    if evaluator_release is not None and not re.fullmatch(r"v\d+\.\d+\.\d+", evaluator_release):
+        raise ValueError(f"Invalid evaluator release: {evaluator_release}")
 
     grype_pattern, current_grype = declaration(action, "GRYPE_VERSION", r"0\.\d+\.\d+")
     if current_grype != versions["grype"]:
@@ -101,14 +115,32 @@ def update_scanners(trivy_version, grype_version, go_toolchain=None, trivy_relea
         action = re.sub(release_pattern, f"        TRIVY_RELEASE: {trivy_release or next_release(current_release)}",
                         action, flags=re.MULTILINE)
 
-    if action == original[action_path] and not trivy_changed:
+    evaluator_pattern, current_evaluator = declaration(action, "EVALUATOR_RELEASE", r"v\d+\.\d+\.\d+")
+    evaluator_changed = rebuild_evaluator or toolchain != original[toolchain_path].strip()
+    if evaluator_changed and dry_run:
+        print(f"Would rebuild the evaluator with {toolchain}")
+        evaluator_changed = False
+
+    if action == original[action_path] and not trivy_changed and not evaluator_changed:
         return
     try:
         action_path.write_text(action)
-        if trivy_changed:
+        if trivy_changed or evaluator_changed:
             toolchain_path.write_text(toolchain + "\n")
+        if trivy_changed:
             pins = {name: digest for name, digest in pins.items() if not name.startswith("trivy_")}
             pins.update(build_trivy(versions["trivy"]))
+        if evaluator_changed:
+            # The release is embedded, so rebuild under the current one first: unchanged pins need no new release.
+            evaluator_pins = build_evaluator()
+            if evaluator_release or any(pins.get(name) != digest for name, digest in evaluator_pins.items()):
+                release = evaluator_release or next_release(current_evaluator)
+                if release != current_evaluator:
+                    action = re.sub(evaluator_pattern, f"        EVALUATOR_RELEASE: {release}", action, flags=re.MULTILINE)
+                    action_path.write_text(action)
+                    evaluator_pins = build_evaluator()
+            pins = {name: digest for name, digest in pins.items() if not name.startswith(EVALUATOR_BINARIES)}
+            pins.update(evaluator_pins)
         checksum_path.write_text("".join(f"{digest}  {name}\n" for name, digest in pins.items()))
     except BaseException:
         for path, content in original.items():
@@ -118,11 +150,14 @@ def update_scanners(trivy_version, grype_version, go_toolchain=None, trivy_relea
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("trivy_version")
-    parser.add_argument("grype_version")
+    parser.add_argument("trivy_version", nargs="?", help="Default: the current version")
+    parser.add_argument("grype_version", nargs="?", help="Default: the current version")
     parser.add_argument("--go-toolchain", help="Go toolchain for the patched Trivy build, e.g. go1.27.4")
     parser.add_argument("--trivy-release", help="Release that will publish the Trivy build (default: next patch)")
     parser.add_argument("--rebuild-trivy", action="store_true", help="Rebuild after changing trivy/patches")
+    parser.add_argument("--evaluator-release", help="Release that will publish the evaluator build (default: next patch)")
+    parser.add_argument("--rebuild-evaluator", action="store_true", help="Rebuild after changing evaluator/")
     args = parser.parse_args()
     update_scanners(args.trivy_version, args.grype_version, args.go_toolchain, args.trivy_release,
-                    args.rebuild_trivy, os.environ.get("DRY_RUN") == "true")
+                    args.rebuild_trivy, os.environ.get("DRY_RUN") == "true", args.evaluator_release,
+                    args.rebuild_evaluator)

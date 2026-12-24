@@ -11,6 +11,7 @@ on:
       - "schemas/**"
       - ".github/workflows/action-ci.yml"
       - "scripts/update-scanner-pins.py"
+      - "scripts/seed-ci-candidate.sh"
       - "trivy/**"
   push:
     branches: [main]
@@ -22,6 +23,7 @@ on:
       - "schemas/**"
       - ".github/workflows/action-ci.yml"
       - "scripts/update-scanner-pins.py"
+      - "scripts/seed-ci-candidate.sh"
       - "trivy/**"
 
 permissions:
@@ -49,28 +51,72 @@ jobs:
       - name: Build patched Trivy and check its pins
         run: |
           set -euo pipefail
-          TRIVY_BUILD_TEST=true trivy/build.sh trivy-candidate
-          (cd trivy-candidate && grep ' trivy_' ../.github/actions/scan-image/scanner-checksums.txt | sha256sum --check --strict)
+          TRIVY_BUILD_TEST=true trivy/build.sh release-candidate
+          (cd release-candidate && grep ' trivy_' ../.github/actions/scan-image/scanner-checksums.txt | sha256sum --check --strict)
+      - name: Build the evaluator and check its pins
+        run: |
+          set -euo pipefail
+          evaluator/build.sh release-candidate
+          test "$(grep -c ' image-pipeline-' .github/actions/scan-image/scanner-checksums.txt)" -eq 4
+          if ! (cd release-candidate && grep ' image-pipeline-' ../.github/actions/scan-image/scanner-checksums.txt | sha256sum --check --strict); then
+            echo "::error::Evaluator pins are stale; run scripts/update-scanner-pins.py with --rebuild-evaluator"
+            exit 1
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: trivy-candidate
-          path: trivy-candidate/
+          name: release-candidate
+          path: release-candidate/
           if-no-files-found: error
           retention-days: 7
+
+  databases:
+    name: Shared scanner database preparation
+    needs: installer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      database-cache-key: ${{ steps.prepare.outputs.database-cache-key }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/release-candidate
+
+      - name: Seed candidate binaries when their release is not tagged yet
+        run: scripts/seed-ci-candidate.sh "${RUNNER_TEMP}/release-candidate"
+
+      - name: Prepare databases
+        id: prepare
+        uses: $/.github/actions/scan-image
+        with:
+          prepare-databases: "true"
+          database-cache-key: action-ci-scanner-db
+
+      - name: Assert prepare mode scanned nothing
+        env:
+          DECISION: ${{ steps.prepare.outputs.decision }}
+        run: |
+          test -z "${DECISION}"
+          test ! -e reports/trivy.json
 
   action-smoke:
     # End-to-end scan coverage for the composite action. Every PR touching the
     # action, evaluator, VEX config, schemas, or this workflow scans both a clean
     # local image and a digest-pinned vulnerable BCI image.
-    name: action-smoke (${{ matrix.case.name }} / ${{ matrix.arch }})
-    needs: installer
+    name: action-smoke (${{ matrix.case.name }} / ${{ matrix.runner }})
+    needs: [installer, databases]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        arch: [amd64, arm64]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
         case:
-          - name: local-clean
+          - &local-clean
+            name: local-clean
             image: image-pipeline-action-test:latest
             build_local: true
             mode: gate
@@ -91,10 +137,8 @@ jobs:
             mode: inform
             expected_decision: passed
         include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
+          - runner: ubuntu-26.04
+            case: *local-clean
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -102,11 +146,11 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: trivy-candidate
-          path: ${{ runner.temp }}/trivy-candidate
+          name: release-candidate
+          path: ${{ runner.temp }}/release-candidate
 
-      - name: Seed candidate Trivy when its release is not tagged yet
-        run: trivy/seed-ci-candidate.sh "${RUNNER_TEMP}/trivy-candidate"
+      - name: Seed candidate binaries when their release is not tagged yet
+        run: scripts/seed-ci-candidate.sh "${RUNNER_TEMP}/release-candidate"
 
       - name: Build local test image
         if: ${{ matrix.case.build_local }}
@@ -124,18 +168,43 @@ jobs:
           mode: ${{ matrix.case.mode }}
           with-grype: "true"
           upload-sarif: "false"
+          database-cache-key: action-ci-scanner-db
 
       - name: Assert outputs
         env:
+          DATABASE_CACHE_HIT: ${{ steps.scan.outputs.database-cache-hit }}
           DECISION: ${{ steps.scan.outputs.decision }}
           EXPECTED_DECISION: ${{ matrix.case.expected_decision }}
           SARIF_PATH: ${{ steps.scan.outputs.sarif-path }}
         run: |
+          test "${DATABASE_CACHE_HIT}" = "true"
           test "${DECISION}" = "${EXPECTED_DECISION}"
           test "${SARIF_PATH}" = "reports/image-pipeline.sarif"
           test -f reports/image-pipeline.sarif
           jq -e '.descriptor.configuration["only-fixed"] == true and
             all(.matches[]; .vulnerability.fix.state == "fixed")' reports/grype.json
+
+  database-cleanup:
+    name: Delete shared scanner databases
+    needs: [databases, action-smoke]
+    if: ${{ always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete scanner database cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DATABASE_CACHE_KEY: ${{ needs.databases.outputs.database-cache-key }}
+        run: |
+          set -euo pipefail
+          [ -n "${DATABASE_CACHE_KEY}" ] || exit 0
+          caches="$(gh cache list --key "${DATABASE_CACHE_KEY}" --json key)"
+          if jq -e --arg key "${DATABASE_CACHE_KEY}" 'any(.[]; .key == $key)' <<< "${caches}" > /dev/null; then
+            gh cache delete "${DATABASE_CACHE_KEY}"
+          fi
 
   scan-sign-push-smoke:
     # End-to-end coverage for scan-sign-push: build two per-arch tarballs, run the
@@ -171,11 +240,11 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: trivy-candidate
-          path: ${{ runner.temp }}/trivy-candidate
+          name: release-candidate
+          path: ${{ runner.temp }}/release-candidate
 
-      - name: Seed candidate Trivy when its release is not tagged yet
-        run: trivy/seed-ci-candidate.sh "${RUNNER_TEMP}/trivy-candidate"
+      - name: Seed candidate binaries when their release is not tagged yet
+        run: scripts/seed-ci-candidate.sh "${RUNNER_TEMP}/release-candidate"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0

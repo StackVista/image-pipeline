@@ -1,5 +1,6 @@
 name: Update image-pipeline Go dependencies
 pipelineid: image-pipeline-go
+id: image-pipeline-go-modules
 
 # Go-specific pipeline. Keeping this separate from GitHub Actions updates gives
 # Go module/toolchain bumps their own working branch and PR.

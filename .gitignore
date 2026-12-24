@@ -11,5 +11,7 @@
 .pytest_cache
 
 evaluator/evaluator
-dist-trivy/
-published-trivy/
+dist-assets/
+published-assets/
+pinned-TRIVY/
+pinned-EVALUATOR/

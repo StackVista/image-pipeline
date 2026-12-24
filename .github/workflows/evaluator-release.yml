@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   trivy:
-    name: patched Trivy
+    name: patched Trivy and evaluator
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -29,13 +29,19 @@ jobs:
       - name: Build, test and compress patched Trivy
         run: |
           set -euo pipefail
-          TRIVY_BUILD_TEST=true trivy/build.sh dist-trivy
-          gzip -n -9 dist-trivy/trivy_*
+          TRIVY_BUILD_TEST=true trivy/build.sh dist-assets
+          gzip -n -9 dist-assets/trivy_*
+
+      - name: Build and compress the evaluator
+        run: |
+          set -euo pipefail
+          evaluator/build.sh dist-assets
+          gzip -n -9 dist-assets/image-pipeline-*
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: trivy-release
-          path: dist-trivy/
+          name: release-assets
+          path: dist-assets/
           if-no-files-found: error
           retention-days: 7
 
@@ -60,22 +66,27 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: trivy-release
-          path: dist-trivy
+          name: release-assets
+          path: dist-assets
 
-      - name: Check patched Trivy pins
+      - name: Check patched Trivy and evaluator pins
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          trivy/check-assets.sh dist-trivy
-          pinned="$(awk '$1 == "TRIVY_RELEASE:" && $2 ~ /^v/ { print $2 }' .github/actions/scan-image/action.yml)"
-          if [ "${pinned}" != "${RELEASE_TAG}" ]; then
-            for asset in dist-trivy/*.gz; do
-              curl --fail --silent --show-error --location --retry 3 --output /dev/null --head \
-                "https://github.com/${GITHUB_REPOSITORY}/releases/download/${pinned}/$(basename "${asset}")"
-            done
-          fi
+          for kind in TRIVY:trivy_:2 EVALUATOR:image-pipeline-:4; do
+            IFS=: read -r key prefix count <<< "${kind}"
+            trivy/check-assets.sh dist-assets "${prefix}" "${count}"
+            pinned="$(awk -v key="${key}_RELEASE:" '$1 == key && $2 ~ /^v/ { print $2 }' .github/actions/scan-image/action.yml)"
+            if [ "${pinned}" != "${RELEASE_TAG}" ]; then
+              mkdir -p "pinned-${key}"
+              for asset in dist-assets/"${prefix}"*.gz; do
+                curl --fail --silent --show-error --location --retry 3 --output "pinned-${key}/$(basename "${asset}")" \
+                  "https://github.com/${GITHUB_REPOSITORY}/releases/download/${pinned}/$(basename "${asset}")"
+              done
+              trivy/check-assets.sh "pinned-${key}" "${prefix}" "${count}"
+            fi
+          done
 
       - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
         with:
@@ -85,15 +96,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Verify published Trivy assets
+      - name: Verify published Trivy and evaluator assets
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          mkdir published-trivy
-          for asset in dist-trivy/*.gz; do
+          mkdir published-assets
+          for asset in dist-assets/*.gz; do
             name="$(basename "${asset}")"
-            curl --fail --silent --show-error --location --retry 3 --output "published-trivy/${name}" \
+            curl --fail --silent --show-error --location --retry 3 --output "published-assets/${name}" \
               "https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${name}"
           done
-          trivy/check-assets.sh published-trivy
+          trivy/check-assets.sh published-assets trivy_ 2
+          trivy/check-assets.sh published-assets image-pipeline- 4

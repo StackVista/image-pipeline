@@ -11,8 +11,9 @@ Input/output reference: [`action.yml`](./action.yml).
 
 ## What it does
 
-1. Builds and installs the evaluator and Grype VEX adapter from this
-   repo. The action ref pins both binaries.
+1. Installs the evaluator and Grype VEX adapter published on the
+   image-pipeline release named by `EVALUATOR_RELEASE`, verified against
+   `scanner-checksums.txt`. The action ref pins both binaries.
 2. Downloads the configured VEX repositories and prepares their indexed
    documents for Grype.
 3. Runs **Trivy** secrets scan with bounded retries (no exception path —
@@ -35,7 +36,12 @@ The action leaves scanner image-source behavior at the scanner defaults. Trivy
 commands are retried up to three times with a short delay to absorb transient
 registry or layer-read failures such as `unexpected EOF`.
 
-This intentionally avoids forcing Trivy or Grype through Docker's local image
+Grype reads images that are not in the local Docker daemon straight from
+the registry. Its Docker source would pull, save and unpack each image,
+which exhausts runner disk for large images. Images already in the daemon,
+such as locally built or imported ones, still use the Docker source.
+
+Otherwise this intentionally avoids forcing Trivy or Grype through Docker's local image
 source. Docker can successfully pull image formats that a scanner's local
 Docker extractor may still fail to analyze, so the retry is applied to the
 previously working scanner path instead.
@@ -57,8 +63,11 @@ Cache misses retain the existing download sources.
 Update `scanner-checksums.txt` when changing either scanner version.
 Trivy entries hash the patched binaries built reproducibly by
 [`trivy/build.sh`](../../../trivy/build.sh) and published on the
-image-pipeline release named by `TRIVY_RELEASE`. Grype entries use the
-upstream archive checksums.
+image-pipeline release named by `TRIVY_RELEASE`. Evaluator entries hash
+the binaries built reproducibly by
+[`evaluator/build.sh`](../../../evaluator/build.sh) and published on the
+release named by `EVALUATOR_RELEASE`. Grype entries use the upstream archive
+checksums.
 Both Linux architectures must have entries.
 Updatecli uses `scripts/update-scanner-pins.py` to update versions and checksums
 together in a reviewed PR. Failed downloads, builds or verification leave the files unchanged.
@@ -67,10 +76,49 @@ GitHub scopes caches to each consumer repository. Only default-branch runs
 outside pull-request events save binary caches. PRs restore accessible caches
 without creating or updating them. If the default branch has not populated a
 version's cache, PRs download binaries from the existing sources.
-Only scanner binaries are cached through GitHub Actions. Vulnerability and
-Java databases retain the scanners' normal download, update, and validation
-behavior. Grype application update checks remain disabled because its version
-is pinned.
+The evaluator is downloaded in every job and not cached through GitHub Actions.
+
+By default, vulnerability and Java databases keep the scanners' normal
+download, update and validation behavior. Grype application update checks
+remain disabled because its version is pinned.
+
+## Shared scanner databases
+
+Workflows that scan many images in parallel can download the Trivy, Trivy
+Java and Grype databases once instead of in every job. Run the action once with
+`prepare-databases: "true"` and a `database-cache-key`, then pass the same key
+to each scan. The action appends the run ID and attempt, because a cache entry
+can't be updated and a key reused across runs would restore an outdated
+database:
+
+```yaml
+jobs:
+  databases:
+    steps:
+      - uses: StackVista/image-pipeline/.github/actions/scan-image@<sha> # <tag>
+        with:
+          prepare-databases: "true"
+          database-cache-key: scanner-db
+  scan:
+    needs: databases
+    steps:
+      - uses: StackVista/image-pipeline/.github/actions/scan-image@<sha> # <tag>
+        with:
+          image: ${{ matrix.image }}
+          database-cache-key: scanner-db
+```
+
+Prepare mode installs the scanners, downloads the databases with bounded
+retries and saves them; it scans nothing and produces no decision. On a cache
+hit, scans skip database updates, so every image in the run uses the same
+database build. On a miss, the action warns and the scanners download as
+usual. Grype still rejects a database older than its maximum allowed age.
+
+Prepare with the same `with-grype` value as the scans: a Grype scan fails when
+the restored databases have no Grype database. Each run leaves a cache entry of
+about 1 GB, so delete it once the scans finish, for example with
+`gh cache delete` on the prepare step's `database-cache-key` output from a job
+with `actions: write`.
 
 ## VEX formats
 

@@ -1,0 +1,44 @@
+name: Refresh image-pipeline evaluator release pins
+pipelineid: image-pipeline-go
+dependson:
+  - image-pipeline-go-modules
+
+scms:
+  default:
+    kind: "{{ .scm.kind }}"
+    spec:
+      owner: "{{ .scm.owner }}"
+      repository: "{{ .scm.repository }}"
+      branch: "{{ .scm.branch }}"
+      commitUsingApi: true
+      force: false
+      username: "{{ .scm.username }}"
+      token: "{{ requiredEnv .scm.tokenEnv }}"
+      commitmessage:
+        type: chore
+        scope: deps
+
+actions:
+  default:
+    kind: github/pullrequest
+    scmid: default
+    spec:
+      title: "[updatecli] bump Go dependencies"
+
+targets:
+  evaluatorReleasePins:
+    name: "evaluator: refresh release checksum pins"
+    kind: shell
+    scmid: default
+    disablesourceinput: true
+    spec:
+      command: python3 scripts/update-scanner-pins.py --rebuild-evaluator
+      environments:
+        - name: HOME
+        - name: PATH
+      changedif:
+        kind: file/checksum
+        spec:
+          files:
+            - ".github/actions/scan-image/action.yml"
+            - ".github/actions/scan-image/scanner-checksums.txt"

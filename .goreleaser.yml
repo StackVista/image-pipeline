@@ -19,7 +19,7 @@ builds:
       - -trimpath
     ldflags:
       - -s -w
-      - -X main.version={{.Version}}
+      - -X main.version=v{{ trimprefix .Version "v" }}
     mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
@@ -62,4 +62,5 @@ release:
   prerelease: auto
   mode: append
   extra_files:
-    - glob: dist-trivy/trivy_*.gz
+    - glob: dist-assets/trivy_*.gz
+    - glob: dist-assets/image-pipeline-*.gz
